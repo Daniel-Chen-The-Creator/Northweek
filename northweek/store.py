@@ -2,6 +2,7 @@
 
 import json
 import os
+import secrets
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -45,7 +46,13 @@ def db():
         row = con.execute("SELECT data FROM planner WHERE id=1").fetchone()
         s = json.loads(row[0]) if row else fresh()
         old = json.dumps(s)
+        s.setdefault("focus", {"active": None, "history": [], "version": 0})
         yield s
+        # Also stop a running interval on completion, deletion, or remote removal.
+        focus = s["focus"]
+        a = focus["active"]
+        if a and a["task"] and s["tasks"].get(a["task"], {}).get("done", True):
+            stop_interval(focus, finish=True)
         if old != json.dumps(s):
             s["revision"] += 1
             con.execute("INSERT OR REPLACE INTO planner VALUES(1,?)", (json.dumps(s),))
@@ -129,3 +136,24 @@ def digest(items, zone):
         )
         lines.append(f"{a['kind']} · {a['course']}\n{a['title']}\n{when}")
     return "\n\n".join(lines)
+
+
+def milliseconds():
+    return time.time_ns() // 1_000_000
+
+
+def stop_interval(focus, *, finish):
+    """A pause stores one interval. A resume keeps the same session ID."""
+    a = focus["active"]
+    if a is None:
+        return
+    if a["since"] is not None:
+        duration = max(0, milliseconds() - a["since"])
+        if duration:
+            focus["history"].insert(
+                0, dict(**a, id=secrets.token_hex(12), duration=duration)
+            )
+        a["since"] = None
+    if finish:
+        focus["active"] = None
+    focus["version"] += 1
