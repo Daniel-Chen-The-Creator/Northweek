@@ -4,6 +4,7 @@ import base64
 import hashlib
 import os
 import secrets
+import sys
 import time
 import uuid
 from datetime import datetime
@@ -113,9 +114,130 @@ def exchange(provider, **fields):
         return token
 
 
+# Only the project author's single-user development process can exercise a
+# manually issued credential. Distributed clients use Canvas OAuth or iCal.
+QUERCUS = "https://q.utoronto.ca"
+DEV = os.getenv("NORTHWEEK_QUERCUS_DEV") == "1" and CANVAS == QUERCUS
+KEYCHAIN_SERVICE = "Northweek Quercus development"
+_session = {}
+
+
+def mac_vault():
+    if sys.platform == "darwin":
+        try:
+            from keyring.backends.macOS import Keyring
+
+            return Keyring()
+        except Exception:
+            return None
+    return None
+
+
+class DevelopmentPaused(Exception):
+    pass
+
+
+def dev_status(auth, stamp):
+    if not auth.get("developer"):
+        return None
+    if not DEV or auth["host"] != QUERCUS:
+        return "Paused"
+    if stamp >= auth["expires"]:
+        _session.pop(auth["slot"], None)
+        return "Expired"
+    if auth.get("rejected"):
+        return "Rejected"
+    if auth["slot"] not in _session and not auth.get("remember"):
+        return "Session ended"
+    return "Connected"
+
+
+def hold_dev(auth, value):
+    if auth["remember"]:
+        vault = mac_vault()
+        if vault is None:
+            raise RuntimeError("Keychain unavailable")
+        vault.set_password(KEYCHAIN_SERVICE, auth["slot"], value)
+    _session[auth["slot"]] = value
+
+
+def forget_dev(auth):
+    if not auth.get("developer"):
+        return
+    slot = auth["slot"]
+    _session.pop(slot, None)
+    if auth.get("remember"):
+        vault = mac_vault()
+        if vault is None:
+            raise RuntimeError("Keychain unavailable")
+        if vault.get_password(KEYCHAIN_SERVICE, slot) is not None:
+            vault.delete_password(KEYCHAIN_SERVICE, slot)
+
+
+def dev_access(auth):
+    status = dev_status(auth, int(time.time()))
+    if status != "Connected":
+        raise DevelopmentPaused(status)
+    slot = auth["slot"]
+    if slot not in _session:
+        try:
+            secret = mac_vault().get_password(KEYCHAIN_SERVICE, slot)
+        except Exception:
+            secret = None
+        if not secret:
+            raise DevelopmentPaused("Keychain unavailable")
+        _session[slot] = secret
+    return _session[slot]
+
+
+class CourseRows(list):
+    """One complete sync, including courses that have no published assignments."""
+
+    def __init__(self, client, key):
+        self.courses = []
+        super().__init__(canvas_rows(client, key, self.courses))
+
+
+def verify_developer(value):
+    if not DEV or CANVAS != QUERCUS:
+        raise DevelopmentPaused("Paused")
+    with httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
+        profile = (
+            client.get(
+                QUERCUS + "/api/v1/users/self/profile",
+                headers={"Authorization": "Bearer " + value},
+            )
+            .raise_for_status()
+            .json()
+        )
+        user = str(int(profile["id"]))
+        return user, CourseRows(client, value)
+
+
+def submission_status(sub):
+    if not sub:
+        return "Unknown"
+    if sub.get("excused"):
+        return "Excused"
+    state = sub.get("workflow_state")
+    if (
+        sub.get("missing")
+        and not sub.get("submitted_at")
+        and state not in ("submitted", "pending_review")
+    ):
+        return "Missing"
+    if state == "graded":
+        return "Graded"
+    if sub.get("submitted_at") or state in ("submitted", "pending_review"):
+        return "Submitted"
+    return "Not submitted" if state == "unsubmitted" else "Unknown"
+
+
 def token(provider):
     with db() as s:
         old = s["auth"][provider].copy()
+    if provider == "canvas" and old.get("developer"):
+        return {"access": dev_access(old)}
     if old["expires"] > time.time() + 90:
         return old
     changed = exchange(
@@ -147,7 +269,7 @@ def pages(client, path, key, params):
     raise ValueError("Too many pages")
 
 
-def canvas_rows(client, key):
+def canvas_rows(client, key, courses=None):
     for c in pages(
         client,
         "courses",
@@ -155,27 +277,29 @@ def canvas_rows(client, key):
         dict(enrollment_state="active", enrollment_type="student"),
     ):
         cid = int(c["id"])
+        code = (c.get("course_code") or c.get("name") or str(cid)).strip()[:60] or str(
+            cid
+        )
+        if courses is not None:
+            courses.append(dict(id=cid, code=code))
         for a in pages(
             client, f"courses/{cid}/assignments", key, {"include[]": "submission"}
         ):
             if a.get("published") is False:
                 continue
             sub = a.get("submission") or {}
+            status = submission_status(sub)
             due = a.get("due_at")
             yield dict(
                 id=f"canvas-{cid}-{int(a['id'])}",
-                course=(c.get("course_code") or c.get("name") or str(cid))[:60],
+                course=code,
                 title=a["name"][:240],
                 due=int(datetime.fromisoformat(due.replace("Z", "+00:00")).timestamp())
                 if due
                 else None,
                 source="Canvas",
-                submitted=bool(
-                    sub.get("submitted_at")
-                    or sub.get("excused")
-                    or sub.get("workflow_state")
-                    in ("submitted", "graded", "pending_review")
-                ),
+                submissionStatus=status,
+                submitted=status in ("Excused", "Graded", "Submitted"),
                 url=f"{CANVAS}/courses/{cid}/assignments/{int(a['id'])}",
             )
 
@@ -238,7 +362,7 @@ def checked_feed(url):
 def pull(source, zone, feed):
     with httpx.Client(timeout=15, trust_env=False) as client:
         if source.startswith("API-"):
-            return list(canvas_rows(client, token("canvas")["access"]))
+            return CourseRows(client, token("canvas")["access"])
         with client.stream("GET", feed) as res:
             res.raise_for_status()
             data = bytearray()
