@@ -1,17 +1,33 @@
-# Northweek 中文上手指南
+# Nortivation 中文上手指南
 
-**[一键下载最新版 ZIP](https://github.com/Daniel-Chen-The-Creator/Northweek/archive/refs/heads/main.zip)**
+**[一键下载最新版 ZIP](https://github.com/Daniel-Chen-The-Creator/Nortivation/archive/refs/heads/main.zip)**
 
 这是一个单人、本地部署的大学学习网站。界面采用英文，默认多伦多时区。第一次运行需要联网安装依赖。课程、手动任务、周历和专注计时器都可以离线用。
 
 ## 在 Mac 上开始
 
-1. 安装 [Python 3.12](https://www.python.org/downloads/)，也支持 3.11 和 3.13。将压缩包解压，把 Northweek 文件夹放到固定位置。
-2. 双击 `Northweek.command`。如果 Mac 无法直接打开启动文件，在终端输入 `cd `，留一个空格，将 Northweek 文件夹拖入终端，按回车。再运行 `sh start.sh`。
+1. 安装 [Python 3.12](https://www.python.org/downloads/)，也支持 3.11 和 3.13。将压缩包解压，把 Nortivation 文件夹放到固定位置。
+2. 双击 `Nortivation.command`。如果 Mac 无法直接打开启动文件，在终端输入 `cd `，留一个空格，将 Nortivation 文件夹拖入终端，按回车。再运行 `sh start.sh`。
 3. 启动完成后会自动打开网站。如未打开，请访问 [http://127.0.0.1:8765](http://127.0.0.1:8765)。请使用这个完整地址。右上角齿轮可以切换校园时区。
 4. 首次打开是空白周历。以后重复第 2 步即可。按 Control+C 停止服务。已有 Git 版本可先停服，在项目文件夹运行 `git pull --ff-only`，然后 `sh start.sh`。升级会保留本机数据。
 
 Windows 用户可安装带 Python Launcher 的 Python，运行 `start.cmd`。Linux 用户可使用与 Mac 相同的启动命令。
+
+## 从旧版升级
+
+先停止旧服务。如果你是在 Mac 上通过 HTTPS 克隆的项目，打开原项目文件夹，在 `main` 分支运行以下命令。
+
+```sh
+git remote set-url origin https://github.com/Daniel-Chen-The-Creator/Nortivation.git
+git pull --ff-only
+sh start.sh
+```
+
+目录名可以保留。使用 ZIP 时请在单独的文件夹解压，保留你本机的 `.env` 配置。启动后刷新原来的网页。
+
+新安装默认使用 `~/.nortivation`。如果新目录还没有数据库，程序会直接沿用 `~/.northweek/planner.sqlite3`，保留原有课表、任务、计时和连接配置。两个数据库都存在时优先使用新目录，不合并或移动数据。自定义路径 `NORTIVATION_HOME` 优先于旧的 `NORTHWEEK_HOME`。已有的 Mac 钥匙串条目在更换前继续使用原名称。
+
+如果以前启用了 Mac 登录自启，先运行 `python3 mac_background.py remove` 移除旧启动项。新版手动运行成功后，按 Control+C，再用 `python3 mac_background.py install` 重新启用自启。
 
 ## 打开后就能使用
 
@@ -86,18 +102,18 @@ Windows 用户可安装带 Python Launcher 的 Python，运行 `start.cmd`。Lin
 **在 Mac 上收邮件最简单的方法**是使用系统自带的「邮件」App。可使用已经添加的 Gmail 地址，无需在 Google Cloud 创建应用。
 
 1. 若还没有邮箱，先在 Mac 的「邮件 → 添加账户」里登录自己的邮箱。
-2. 在 Northweek 点 **Settings → Study reminders → Use Apple Mail**，根据系统提示允许控制「邮件」。选择自己的地址，点 **Enable email reminders**。
-3. 点 **Send test email** 后查看收件箱、已发送和发件箱。邮件由本机「邮件」App 处理，发送请求成功不代表已经送达。系统拒绝权限时，可在「系统设置 → 隐私与安全性 → 自动化」检查启动 Northweek 的程序。切换到后台自启后可能需要重新授权。
+2. 在 Nortivation 点 **Settings → Study reminders → Use Apple Mail**，根据系统提示允许控制「邮件」。选择自己的地址，点 **Enable email reminders**。
+3. 点 **Send test email** 后查看收件箱、已发送和发件箱。邮件由本机「邮件」App 处理，发送请求成功不代表已经送达。系统拒绝权限时，可在「系统设置 → 隐私与安全性 → 自动化」检查启动 Nortivation 的程序。切换到后台自启后可能需要重新授权。
 4. 可以关掉网页，保持电脑唤醒、本机服务运行。邮箱只接收开启后新产生的提醒。点 **Disconnect** 停止后续邮件，原有课程和任务保留。
 
 **需要 Google 登录或使用 Gmail API 直接发信时**，首次配置一次即可。公开下载包不含客户凭证。
 
 1. 在 [Google Cloud](https://console.cloud.google.com/auth/clients) 选择自己的项目，按页面提示设置受众，测试模式下添加自己的邮箱。要让 Gmail API 发信，还需在同一项目中[启用 Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com)。
-2. 选择 **Create client → Desktop app**，命名 Northweek，下载 JSON 文件并保存在项目文件夹外。桌面客户端免填回调地址。
+2. 选择 **Create client → Desktop app**，命名 Nortivation，下载 JSON 文件并保存在项目文件夹外。桌面客户端免填回调地址。
 3. 只登录就点 **Sign in → Google sign-in**。需要邮件提醒就点 **Settings → Study reminders → Set up Gmail**，Mac 上是 **Google setup**。选择或拖入 JSON 文件后，网站会直接跳转到对应的 Google 授权页面。两种用途独立，只有邮件提醒才会请求发信权限。测试授权到期后可重新连接。
 4. 以前配置的 Web 客户端及本地 `.env` 仍然可用，回调地址见英文 README。如需更换导入文件，先断开 Gmail，再点 **Settings → Google settings → Forget imported Google file**。撤销 Google 账号授权需在 Google 侧操作。
 
-Mac 用户可选登录后自启。先把项目放在 `~/Projects/Northweek` 等稳定位置，运行一次 `sh start.sh` 确认成功，然后按 Control+C 停止。运行 `python3 mac_background.py install` 安装当前用户的后台服务。卸载使用 `python3 mac_background.py remove`。移动文件或切回手动启动前先卸载。不要同时运行两个服务。
+Mac 用户可选登录后自启。先把项目放在 `~/Projects/Nortivation` 等稳定位置，运行一次 `sh start.sh` 确认成功，然后按 Control+C 停止。运行 `python3 mac_background.py install` 安装当前用户的后台服务。卸载使用 `python3 mac_background.py remove`。移动文件或切回手动启动前先卸载。不要同时运行两个服务。
 
 ## 使用自己的 ChatGPT 账号
 
@@ -115,4 +131,4 @@ codex login status
 
 ## 开源前
 
-上传解压后的项目源码即可。原始课表、私人日历链接、`.env`、虚拟环境、导出文件和 `~/.northweek` 中的数据库都不能上传。账户令牌与数据保存在本机 SQLite，未单独加密。仅限可信的个人电脑。更详细的接入限制、排错与数据清除方法见 [README](README.md) 和 [安全说明](SECURITY.md)。
+上传解压后的项目源码即可。原始课表、私人日历链接、`.env`、虚拟环境、导出文件和 `~/.nortivation` 中的数据库都不能上传。账户令牌与数据保存在本机 SQLite，未单独加密。仅限可信的个人电脑。更详细的接入限制、排错与数据清除方法见 [README](README.md) 和 [安全说明](SECURITY.md)。
