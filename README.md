@@ -77,6 +77,24 @@ In **Settings → Quercus / Canvas**, check the last successful sync, course cou
 
 Open a synced task to see the submission state reported by Canvas. Missing data shows as **Unknown**. Use **Save estimate & priority** to customize local planning, then generate a study plan. Local estimates and check marks survive refreshes while the item remains in the same account. They never submit work to school. Check **Tasks → Done** for completed records.
 
+## Course updates on your calendar
+
+1. Save the timetable for the current term with the correct dates, sections and alternating weeks. With an eligible Canvas API connection, open **Settings → Quercus / Canvas → Sync now**. This also requests a background check of course material. A calendar feed alone cannot supply these notes.
+2. On **Weekly calendar**, open **Course updates** or select a marked class in **Week** or **Agenda**. **Change** suggests a schedule change. **Topic** shows class content. **Prepare** highlights actions such as bringing a lab kit. General announcements appear on their posting date. A dated note without a matching class can appear in the **Notes** row.
+3. Open **All** for other weeks or **Check** for uncertain or saved results. Use **Open original on Canvas** to confirm the date and section before skipping a class. Edit the suggested text and choose **Add to weekly to-do** if you want a local goal. The original timetable, generated study blocks, exports and email reminders stay unchanged by markers.
+4. Use **Hide note** to dismiss a result. In Settings you can restore hidden notes, see unavailable sources or turn off markers while keeping assignment sync. Replacing the timetable or changing the campus zone clears the note cache and hidden list for a fresh match.
+
+Northweek checks visible [announcements](https://developerdocs.instructure.com/services/canvas/resources/announcements) from the past 28 days on the normal sync cycle. [Module](https://developerdocs.instructure.com/services/canvas/resources/modules) and item titles and [page](https://developerdocs.instructure.com/services/canvas/resources/pages) text refresh about every 15 minutes by default. Rate limits, permissions, sleep and network problems can delay or prevent checks. Saved copies lose their class badges until refreshed. Successful checks replace the corresponding results, including edits and removals. Each course source is limited to 350 documents and 120 notes per scan. Long documents and complex tables may be incomplete.
+
+Local English rules look for dates, weekdays, week numbers and class labels such as LEC, TUT and PRA. Week 1 starts on the Monday containing the first teaching day. Announcement phrases such as “this week” use the post date in campus time. An explicit “No tutorial this week” or “None” in a dated tutorial column can flag a change. A blank cell or missing item never cancels a class. Files, images, external tools and unpublished content are outside this check. Wording and section matching can be wrong. Keep official notifications enabled.
+
+**For administrators** — The normal OAuth connection only requests courses and assignments. After approval, enable the following additional read scopes, put `CANVAS_COURSE_UPDATES=1` in the local `.env`, restart and authorize Canvas again. A prior grant does not gain permissions automatically. Personal developer testing on Quercus includes these checks by default while enabled, subject to account permissions.
+
+- `url:GET|/api/v1/announcements`
+- `url:GET|/api/v1/courses/:course_id/modules`
+- `url:GET|/api/v1/courses/:course_id/modules/:module_id/items`
+- `url:GET|/api/v1/courses/:course_id/pages`
+
 ## How alerts work
 
 The first successful sync establishes a baseline. After that, newly visible items and changed deadlines generate alerts. Every open dated item also triggers a reminder inside the final 72 hours, including on first import or recovery if still due. Each task, alert type and due timestamp is deduplicated locally. Check **Tasks → Today** for work due today. Earlier deadlines remain in Open until completed or removed by the source.
@@ -145,6 +163,7 @@ Tests use a synthetic PDF, a temporary database and mock integrations. No live a
 | `run.py` and `northweek/app.py` | Loopback HTTP service, validation, OAuth callbacks and worker |
 | `northweek/timetable.py` | ACORN text coordinates, CSV, recurrence and .ics export |
 | `northweek/store.py` | SQLite transactions, sync reconciliation and notification queue |
+| `northweek/updates.py` | Course material sync and local timetable matching |
 | `northweek/connections.py` | Canvas, Gmail and iCalendar adapters |
 | `northweek/planner.py` | Local scheduling, numbered prompts and optional Codex invocation |
 | `northweek/web/` | Browser interface, icons, vector illustration and self-hosted font |
