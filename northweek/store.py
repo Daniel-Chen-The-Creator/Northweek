@@ -78,7 +78,7 @@ def notify(s, t, kind, now):
     )
     s["alerts"].insert(0, a)
     del s["alerts"][150:]
-    if "gmail" in s["auth"]:
+    if "gmail" in s["auth"] or "apple" in s["auth"]:
         s["pending"].append(a)
 
 
