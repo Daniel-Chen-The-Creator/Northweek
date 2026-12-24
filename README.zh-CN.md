@@ -1,15 +1,37 @@
 # Northweek 中文上手指南
 
+**[一键下载最新版 ZIP](https://github.com/Daniel-Chen-The-Creator/Northweek/archive/refs/heads/main.zip)**
+
 这是一个单人、本地部署的大学学习网站。界面采用英文，默认多伦多时区。第一次运行需要联网安装依赖。课程、手动任务、周历和专注计时器都可以离线用。
 
 ## 在 Mac 上开始
 
 1. 安装 [Python 3.12](https://www.python.org/downloads/)，也支持 3.11 和 3.13。将压缩包解压，把 Northweek 文件夹放到固定位置。
-2. 在终端输入 `cd `，留一个空格，将 Northweek 文件夹拖入终端，按回车。再运行 `sh start.sh`。
-3. 打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。请使用这个完整地址。右上角齿轮可以切换校园时区。
-4. 第一次打开会看到示范数据。点 **Import** 直接导入自己的 PDF，或选 **Start empty**。再次启动仍用 `sh start.sh`。在终端按 Control+C 停止。
+2. 双击 `Northweek.command`。如果 Mac 无法直接打开启动文件，在终端输入 `cd `，留一个空格，将 Northweek 文件夹拖入终端，按回车。再运行 `sh start.sh`。
+3. 启动完成后会自动打开网站。如未打开，请访问 [http://127.0.0.1:8765](http://127.0.0.1:8765)。请使用这个完整地址。右上角齿轮可以切换校园时区。
+4. 首次打开是空白周历。以后重复第 2 步即可。按 Control+C 停止服务。已有 Git 版本可先停服，在项目文件夹运行 `git pull --ff-only`，然后 `sh start.sh`。升级会保留本机数据。
 
 Windows 用户可安装带 Python Launcher 的 Python，运行 `start.cmd`。Linux 用户可使用与 Mac 相同的启动命令。
+
+## 打开后就能使用
+
+- 点 **Upload PDF**，或把 PDF 拖进首页上传框。核对后点 **Save timetable**。
+- 只想记件事，在 **Weekly to-do** 输入名字后回车。要安排具体时间，直接点周历的空白格。手机上点日期旁的 **+**。学习时段和截止日期可以分别填写。
+- 点任务旁的播放键就能开始计时。也可以点日历任务里的 **Start timer**，或选择 **General study** 自由学习。**Pause** 暂停，**Resume** 继续，**Finish** 结束，**History** 可以改时间或删记录。关网页、电脑休眠也计时，离开前请暂停。完成或删除任务会结束这项计时，保留已记录时间。
+
+## 可选登录
+
+右上角 **Sign in** 支持自己的 ChatGPT 或 Google 账号。每台电脑的数据独立。登录用于确认身份，所有人共用同一台电脑上的一份本地数据。退出账号不会锁住日历或清除学习记录，也不会断开另行授权的 Gmail、Canvas 或 Codex。请使用自己的操作系统账户。
+
+- **Continue with ChatGPT** 使用 [官方开源应用登录流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)，在官方页面完成授权。自动生成学习计划仍需下文的 Codex 登录，也可以直接复制提示词。
+- **Set up Google sign-in** 需要先在 [Google Cloud](https://console.cloud.google.com/auth/clients) 创建 Web 应用 OAuth 客户端，设置同意屏幕，测试模式要添加测试用户。添加以下两个回调地址，下载客户端 JSON 并在网站选择该文件，然后点 **Continue with Google**。仅登录时不会获得 Gmail 发信权限。
+
+```text
+http://127.0.0.1:8765/callback/google
+http://127.0.0.1:8765/callback/gmail
+```
+
+分享时直接发顶部下载链接。请勿发送已经配置过的文件夹、密钥、个人课表或数据库。
 
 ## 导入课表
 
@@ -38,7 +60,7 @@ Gmail 是可选的本人邮件提醒通道，不读收件箱。配置流程如�
 
 1. 前往 [Google Cloud](https://console.cloud.google.com/) 创建自己的项目，启用 Gmail API，设置 OAuth 同意屏幕。测试模式下把自己的邮箱加入测试用户。
 2. 创建 Web application 类型的 OAuth 客户端，回调地址精确填写 `http://127.0.0.1:8765/callback/gmail`。
-3. 如果还没有 `.env`，在项目目录运行 `cp .env.example .env`。用编辑器填入 `GOOGLE_CLIENT_ID` 和 `GOOGLE_CLIENT_SECRET`，保存并重启。在 **Settings → Connect Gmail** 授权。测试授权过期时重新连接。
+3. 如果已通过网页导入上述 Google 客户端，可直接在设置中授权。手动配置时，如果还没有 `.env`，在项目目录运行 `cp .env.example .env`。用编辑器填入 `GOOGLE_CLIENT_ID` 和 `GOOGLE_CLIENT_SECRET`，保存并重启。在 **Settings → Connect Gmail** 授权。测试授权过期时重新连接。
 4. 新建一个明天截止的个人任务，检查铃铛和邮箱。关掉网页后只要本机服务仍在运行、电脑保持唤醒，邮件提醒就能继续处理。
 
 Mac 用户可选登录后自启。先把项目放在 `~/Projects/Northweek` 等稳定位置，运行一次 `sh start.sh` 确认成功，然后按 Control+C 停止。运行 `python3 mac_background.py install` 安装当前用户的后台服务。卸载使用 `python3 mac_background.py remove`。移动文件或切回手动启动前先卸载。不要同时运行两个服务。
@@ -55,7 +77,7 @@ codex login status
 
 选择 **Sign in with ChatGPT**。从能找到 codex 的终端重启网站，在 **Study plan** 里设置每天可学习的分钟数，再点 **Generate plan**。账号需有 Codex 权限，生成会消耗对应额度。网站不需要你的 ChatGPT 密码、Cookie 或 API Key。
 
-生成时发送当前时间、未来七天上课时间段、学习预算和最多 20 项任务的编号及截止时间。姓名、课程名、作业标题和原 PDF 不写入提示词。计划只在当前页面显示，不会自行写入课表。没有 CLI 也可点 **Copy prompt for ChatGPT**，把提示词粘贴到自己的 ChatGPT 对话里。
+生成时发送当前时间、未来七天上课及计划任务的时间段、学习预算和最多 20 项任务的编号及截止时间。姓名、课程名、作业标题和原 PDF 不写入提示词。计划只在当前页面显示，不会自行写入课表。没有 CLI 也可点 **Copy prompt for ChatGPT**，把提示词粘贴到自己的 ChatGPT 对话里。
 
 ## 开源前
 

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from .timetable import occurrences
@@ -34,6 +34,14 @@ def data(s):
         for day, m in occurrences(s["term"]):
             if 0 <= (day - now.date()).days < 7:
                 blocks.append([day.isoformat(), m["start"], m["end"]])
+    for t in s["tasks"].values():
+        b = t.get("block")
+        if (
+            b
+            and not t["done"]
+            and 0 <= (date.fromisoformat(b["day"]) - now.date()).days < 7
+        ):
+            blocks.append([b["day"], b["start"], b["end"]])
     due = [
         (
             i + 1,

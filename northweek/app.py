@@ -2,7 +2,7 @@ import secrets
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, available_timezones
@@ -16,8 +16,8 @@ from starlette.concurrency import run_in_threadpool
 
 from . import connections as conn
 from . import planner
-from .store import ROOT, db, reconcile, reminders
-from .timetable import Model, Term, export, parse_csv, parse_pdf
+from .store import ROOT, db, milliseconds, reconcile, reminders, stop_interval
+from .timetable import Model, T, Term, export, parse_csv, parse_pdf
 
 sync_lock = threading.Lock()
 mail_lock = threading.Lock()
@@ -167,6 +167,7 @@ def state():
                 "error",
                 "mailError",
                 "revision",
+                "focus",
             )
         }
         return dict(
@@ -177,7 +178,8 @@ def state():
             customFeed=bool(s.get("calendarUrl")),
             canvasHost=conn.CANVAS,
             canCanvas=conn.enabled("canvas"),
-            canGmail=conn.enabled("gmail"),
+            canGmail=all(conn.config("gmail", s).values()),
+            identity=s.get("identity"),
             poll=conn.POLL,
             codex=planner.available(),
             syncing=sync_lock.locked(),
@@ -234,10 +236,73 @@ def change(data: Zone):
     return True
 
 
+class FocusChange(Model):
+    version: int
+    task: str = ""
+    record: str = ""
+    duration: int = Field(default=0, ge=0, le=3600000000)
+
+
+@app.post("/api/focus/{action}")
+def focus_change(
+    action: Literal["start", "pause", "resume", "finish", "edit", "delete"],
+    change: FocusChange,
+):
+    with db() as s:
+        clock = s["focus"]
+        current = clock["active"]
+        if change.version != clock["version"]:
+            raise HTTPException(
+                409, "Timer changed in another tab. Check the updated timer."
+            )
+        if action == "start":
+            if current:
+                raise HTTPException(409, "Finish the current session first.")
+            task = s["tasks"].get(change.task)
+            if change.task and (not task or task["done"]):
+                raise HTTPException(409, "Pick an open task.")
+            clock["active"] = dict(
+                session=secrets.token_hex(12),
+                task=change.task,
+                title=task["title"] if task else "General study",
+                since=milliseconds(),
+            )
+        elif action in ("pause", "resume", "finish"):
+            if not current:
+                raise HTTPException(409, "No active session.")
+            if action == "resume":
+                if current["since"] is not None:
+                    raise HTTPException(409, "Already running.")
+                current["since"] = milliseconds()
+            else:
+                stop_interval(clock, finish=action == "finish")
+                return True
+        else:
+            item = next((i for i in clock["history"] if i["id"] == change.record), None)
+            if not item:
+                raise HTTPException(404, "Study interval not found.")
+            if action == "delete":
+                clock["history"].remove(item)
+            else:
+                if change.duration == 0:
+                    raise HTTPException(422, "Use a positive duration.")
+                item["duration"] = change.duration
+        clock["version"] += 1
+    return True
+
+
+class Block(Model):
+    day: date
+    start: str = Field(pattern=T)
+    end: str = Field(pattern=T)
+
+
 class Task(Model):
     title: str = Field(min_length=1, max_length=200)
     course: str = Field(default="Personal", max_length=60)
     due: datetime | None = None
+    block: Block | None = None
+    week: date | None = None
 
 
 def save(data, id=None):
@@ -255,7 +320,23 @@ def save(data, id=None):
                     raise HTTPException(422, "Time skipped by daylight saving")
             if not 1970 < due.year < 2100:
                 raise HTTPException(422, "Check the year")
+        if data.block:
+            block = data.block
+            if not 1970 < block.day.year < 2100 or block.start >= block.end:
+                raise HTTPException(
+                    422, "Choose an end time after the start, on the same day."
+                )
+            zone = ZoneInfo(s["zone"])
+            for value in (block.start, block.end):
+                dt = datetime.fromisoformat(f"{block.day}T{value}").replace(tzinfo=zone)
+                if datetime.fromtimestamp(dt.timestamp(), zone) != dt:
+                    raise HTTPException(422, "Time skipped by daylight saving")
+        week = None
+        if data.week and not data.block and not due:
+            week = (data.week - timedelta(days=data.week.weekday())).isoformat()
         s["tasks"][key] = dict(
+            week=week,
+            block=data.block.model_dump(mode="json") if data.block else None,
             id=key,
             title=data.title,
             course=data.course or "Personal",
@@ -331,6 +412,74 @@ def feed(data: Feed):
 @app.post("/api/sync")
 def manual_sync():
     sync()
+    return True
+
+
+class GoogleClient(Model):
+    client_id: str = Field(
+        pattern=r"^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$", max_length=512
+    )
+    client_secret: str = Field(min_length=1, max_length=512)
+
+
+@app.post("/api/google-client")
+def set_google(data: GoogleClient):
+    with db() as s:
+        if all(conn.config("gmail", s).values()) or "gmail" in s["auth"]:
+            raise HTTPException(409, "A Google client is already configured.")
+        s["googleClient"] = data.model_dump()
+    return True
+
+
+login_lock = threading.Lock()
+attempts = {}
+
+
+@app.post("/api/login/{provider}")
+def login(provider: Literal["chatgpt", "google"]):
+    key = secrets.token_urlsafe(32)
+    with login_lock, db() as s:
+        if provider == "google" and not all(conn.config("gmail", s).values()):
+            raise HTTPException(400, "Set up Google sign-in first.")
+        url, attempt = conn.begin_login(provider, key, s)
+        attempts[provider] = (key, now() + 600, attempt)
+    res = JSONResponse({"url": url})
+    res.set_cookie("nw_signin", key, httponly=True, samesite="lax", max_age=600)
+    return res
+
+
+@app.get("/auth/callback")
+@app.get("/callback/google")
+def identity_callback(
+    request: Request,
+    state: str = "",
+    code: str = "",
+    client_id: str = "",
+    error: str = "",
+):
+    provider = "chatgpt" if request.url.path == "/auth/callback" else "google"
+    with login_lock:
+        saved = attempts.get(provider)
+        if not saved or saved[0] != state or request.cookies.get("nw_signin") != state:
+            return RedirectResponse("/#failed")
+        attempts.pop(provider)
+        ok = False
+        if code and not error and saved[1] >= now():
+            try:
+                conn.finish_login(provider, saved[2], code, client_id)
+                ok = True
+            except Exception:
+                pass
+    res = RedirectResponse("/#connected" if ok else "/#failed")
+    res.delete_cookie("nw_signin")
+    return res
+
+
+@app.post("/api/signout")
+def signout():
+    with login_lock, db() as s:
+        attempts.clear()
+        s.pop("identity", None)
     return True
 
 

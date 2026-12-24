@@ -41,7 +41,6 @@ let s,
   selected,
   today,
   now,
-  preview = false,
   live,
   draft,
   toastId,
@@ -94,71 +93,7 @@ function clock() {
   now = local();
   today = now.slice(0, 10);
 }
-function sample() {
-  const start = monday(today);
-  const meetings = [
-    [0, "09:00", "10:30", 0, "LEC 01", "BA 210"],
-    [0, "11:00", "12:00", 1, "TUT 02", "SF 103"],
-    [0, "14:00", "16:00", 2, "LAB 01", "MC 252"],
-    [1, "10:00", "11:30", 3, "LEC 03", "MS 210"],
-    [1, "13:00", "14:00", 4, "SEM 01", "WB 115"],
-    [1, "15:00", "16:00", 1, "LEC 01", "BA 210"],
-    [2, "09:00", "10:30", 0, "LEC 01", "BA 210"],
-    [2, "11:00", "12:30", 2, "LEC 02", "GB 303"],
-    [2, "14:00", "15:30", 3, "PRA 02", "SF 119"],
-    [3, "10:00", "11:30", 3, "LEC 03", "MS 210"],
-    [3, "12:00", "13:00", 4, "SEM 01", "WB 115"],
-    [3, "15:00", "16:00", 1, "LEC 01", "BA 210"],
-    [4, "09:00", "10:30", 0, "LEC 01", "BA 210"],
-    [4, "12:00", "14:00", 2, "LAB 01", "MC 252"],
-    [5, "11:00", "12:30", 5, "Study group", "Library"],
-  ];
-  const codes = ["CSC108", "MAT135", "PHY131", "ECO101", "ENG140", "Review"];
-  const tasks = {};
-  [
-    ["Problem set 4", 1, 0],
-    ["Lab report", 2, 1],
-    ["Python exercises", 0, 2],
-    ["Read chapter 6", 3, 3],
-    ["Essay outline", 4, 4],
-  ].forEach(([title, c, d], i) => {
-    tasks[i] = {
-      id: String(i),
-      title,
-      course: codes[c],
-      due: Math.floor(Date.parse(plus(today, d) + "T23:00:00Z") / 1000),
-      done: false,
-      source: "Sample",
-    };
-  });
-  return {
-    ...live,
-    tasks,
-    term: {
-      name: "Sample timetable",
-      start: plus(start, -28),
-      end: plus(start, 84),
-      skip: [],
-      meetings: meetings.map(([day, start, end, c, section, room]) => ({
-        day,
-        start,
-        end,
-        code: codes[c],
-        section,
-        room,
-        repeat: 1,
-      })),
-    },
-  };
-}
-function leave() {
-  if (preview) {
-    preview = false;
-    s = live;
-    selected = today;
-    render();
-  }
-}
+
 async function refresh(force = true) {
   const data = await api("state");
   const changed =
@@ -171,20 +106,13 @@ async function refresh(force = true) {
       s.term && (today < s.term.start || today > s.term.end)
         ? s.term.start
         : today;
-    preview =
-      !s.term &&
-      !Object.keys(s.tasks).length &&
-      !s.canvas &&
-      !s.feed &&
-      !sessionStorage.empty;
+    if (
+      sessionStorage.weekDate &&
+      /^\d{4}-\d\d-\d\d$/.test(sessionStorage.weekDate)
+    )
+      selected = sessionStorage.weekDate;
   }
-  if (preview) {
-    if (data.term || Object.keys(data.tasks).length || data.canvas || data.feed)
-      preview = false;
-    else if (s === live || !s.term) s = sample();
-  }
-  if (!preview) s = live;
-  else s = { ...live, term: s.term, tasks: s.tasks };
+  s = live;
   const prev = now;
   clock();
   if (prev && prev.slice(0, 10) !== today && selected === prev.slice(0, 10))
@@ -248,8 +176,175 @@ function classes(d) {
     )
     .sort((a, b) => a.start.localeCompare(b.start));
 }
+let chosen = "",
+  writingTimer = false;
+function duration(ms) {
+  const n = Math.floor(Math.max(0, ms) / 1000);
+  return [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60]
+    .map(pad)
+    .join(":");
+}
+function totalHours(minutes) {
+  return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
+}
+function clockValue(mins) {
+  return pad(Math.floor(mins / 60)) + ":" + pad(mins % 60);
+}
+function taskName(item) {
+  return s.tasks[item.task]?.title || item.title;
+}
+function spanText(start) {
+  const end = plus(start, 6);
+  const date = (d) =>
+    pretty(d, {
+      day: "numeric",
+      month: "short",
+      ...(start.slice(0, 4) !== end.slice(0, 4) ? { year: "numeric" } : {}),
+    });
+  return (
+    date(start) +
+    " – " +
+    (end.slice(0, 7) === start.slice(0, 7)
+      ? Number(end.slice(-2))
+      : date(end)) +
+    (end.slice(0, 4) === start.slice(0, 4) ? ", " + end.slice(0, 4) : "")
+  );
+}
+function withinWeek(t, w) {
+  return [t.week, t.block?.day, dueDay(t)].some((d) => d && monday(d) === w);
+}
+function weekTasks(w) {
+  return tasks()
+    .filter((t) => withinWeek(t, w))
+    .sort((a, b) => Number(a.done) - Number(b.done));
+}
+function blocks(day) {
+  return tasks()
+    .filter((t) => t.block?.day === day)
+    .map((t) => ({ ...t.block, code: t.course, task: t }));
+}
+function schedule(day) {
+  return [...classes(day), ...blocks(day)].sort((a, b) =>
+    a.start.localeCompare(b.start),
+  );
+}
+function overview(w) {
+  const todo = weekTasks(w),
+    done = todo.filter((t) => t.done).length;
+  const progress = todo.length ? (done / todo.length) * 100 : 0;
+  const prev = $("#quickTitle")?.value || "";
+  const top = `<div class="row between"><h2 class="row">${icon("tasks")}Weekly to-do</h2><span class="counter">${done} of ${todo.length} done</span></div>
+ <div class="progress" role="progressbar" aria-label="Weekly completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}"><div style="width:${progress}%"></div></div>`;
+  $("#side").innerHTML = `<section class="card weekly">${top}
+ <div class="weeklist">${todo.length ? todo.map((t) => taskRow(t, true)).join("") : `<div class="blankWeek"><div class="emptyCheck">${icon("check")}</div><div><b>No tasks this week</b><span>Add a goal below or choose a time on the calendar.</span></div></div>`}</div>
+ <form id="quick" data-week="${w}"><input id="quickTitle" aria-label="Weekly goal" name="title" maxlength="200" required placeholder="Add a goal for this week…" value="${esc(prev)}"><button class="primary">${icon("plus")}Add</button></form></section>`;
+  const week = days.map((_, i) => plus(w, i));
+  const countTime = (list) =>
+    list.reduce((n, m) => n + minutes(m.end) - minutes(m.start), 0);
+  const courses = week.flatMap(classes),
+    planned = week.flatMap(blocks);
+  $("#metrics").innerHTML =
+    `<div>${icon("calendar")}<span>Class time</span><b>${totalHours(countTime(courses))}</b></div><div>${icon("clock")}<span>Planned tasks</span><b>${totalHours(countTime(planned))}</b></div><div>${icon("timer")}<span>Time studied</span><b id="weekTime">00:00:00</b></div><div>${icon("list")}<span>Open this week</span><b>${todo.length - done}</b></div>`;
+}
+function focusPanel() {
+  const a = s.focus.active,
+    running = a?.since != null;
+  if (a) chosen = a.task;
+  else if (!s.tasks[chosen] || s.tasks[chosen].done) chosen = "";
+  const choices = open()
+    .map(
+      (t) =>
+        `<option value="${esc(t.id)}" ${t.id === chosen ? "selected" : ""}>${esc(t.title)} · ${esc(t.course)}</option>`,
+    )
+    .join("");
+  $("#timer").className = "card" + (running ? " running" : "");
+  $("#timer").innerHTML =
+    `<div class="scene"></div><div class="row between"><h2 class="row">${icon("timer")}Focus timer</h2>${button("history", "clock", "History", "historyBtn")}</div>
+ <div class="watch"><span id="digits" role="timer">00:00:00</span><span class="status">${running ? "Running · continues when you close the tab" : a ? "Paused" : open().length ? "Choose a task below or start general study" : "Start now or add a task first"}</span></div>
+ <div class="focusActions"><select aria-label="Select task to time" id="focusTask" ${a ? "disabled" : ""}><option value="">General study</option>${choices}</select>
+ ${a ? button(running ? "pause" : "resume", running ? "pause" : "play", running ? "Pause" : "Resume", "primary") + button("finish", "check", "Finish", "outline") : button("start", "play", "Start", "primary")}</div>
+ <div class="focusFooter"><span id="taskTime"></span><span>Total <b id="totalTime"></b></span></div>`;
+  tick();
+}
+function tick() {
+  if (!s || !$("#digits")) return;
+  const a = s.focus.active,
+    stamp = Date.now();
+  let session = 0,
+    total = 0,
+    week = 0,
+    picked = 0;
+  const amounts = new Map();
+  const range = weekBounds(monday(selected));
+  function sum(i, ms) {
+    total += ms;
+    if (a && i.session === a.session) session += ms;
+    if (i.task === chosen) picked += ms;
+    amounts.set(i.task, (amounts.get(i.task) || 0) + ms);
+    week += Math.max(
+      0,
+      Math.min(i.since + ms, range[1]) - Math.max(i.since, range[0]),
+    );
+  }
+  s.focus.history.forEach((i) => sum(i, i.duration));
+  if (a?.since != null) sum(a, Math.max(0, stamp - a.since));
+  const set = (node, value) => {
+    if (node && node.textContent !== value) node.textContent = value;
+  };
+  set($("#digits"), duration(session));
+  set($("#weekTime"), duration(week));
+  set($("#totalTime"), duration(total));
+  set($("#taskTime"), (chosen ? "On task  " : "General  ") + duration(picked));
+  $$("[data-spent]").forEach((el) =>
+    set(el, duration(amounts.get(el.dataset.spent) || 0)),
+  );
+}
+let bounds;
+function weekBounds(w) {
+  const key = w + s.zone;
+  if (bounds?.key !== key) {
+    const midnight = (d) => {
+      const wanted = Date.parse(d + "T00:00Z");
+      let candidate = wanted;
+      for (let j = 0; j < 3; j++)
+        candidate += wanted - Date.parse(local(candidate / 1000) + "Z");
+      return candidate;
+    };
+    bounds = { key, values: [midnight(w), midnight(plus(w, 7))] };
+  }
+  return bounds.values;
+}
+async function changeTimer(action, payload = {}) {
+  if (writingTimer) return;
+  writingTimer = true;
+  try {
+    await api("focus/" + action, { version: s.focus.version, ...payload });
+    if (action === "start") chosen = payload.task;
+  } finally {
+    writingTimer = false;
+    await refresh();
+  }
+}
+function studyHistory() {
+  modal(
+    "Study history",
+    `<p>Each pause or finish saves one interval. Times are shown in ${esc(s.zone)}.</p>${s.focus.history.map((i) => `<div class="logRow"><div><b>${esc(taskName(i))}</b><small>${local(i.since / 1000).replace("T", " · ")}</small></div><b>${duration(i.duration)}</b>${button("editTime", "edit", "", "square", i.id, "Edit duration")}${button("deleteTime", "trash", "", "square", i.id, "Delete interval")}</div>`).join("") || '<p class="muted">No saved intervals yet.</p>'}`,
+  );
+}
+function editTime(id) {
+  const i = s.focus.history.find((r) => r.id === id);
+  if (!i) return studyHistory();
+  modal(
+    "Edit study time",
+    `<p>${esc(taskName(i))} · ${local(i.since / 1000).replace("T", " ")}</p><form id="editTimeForm" data-id="${i.id}"><label>Duration (HH:MM:SS)<input name="duration" pattern="[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]" required value="${duration(i.duration)}"></label><button class="primary">Save time</button></form>`,
+  );
+}
 function render() {
+  sessionStorage.weekDate = selected;
   const count = s.alerts.filter((a) => !a.read).length;
+  const focused = document.activeElement,
+    quickActive = focused?.id === "quickTitle";
+  const weekScroll = $(".weeklist")?.scrollTop || 0;
   $("#nav").innerHTML = [
     ["calendar", "Calendar"],
     ["tasks", "Tasks"],
@@ -274,47 +369,46 @@ function render() {
       "",
       "Notifications",
     ) +
-    button("settings", "settings", "", "square", "", "Settings");
-  $("#banner").innerHTML =
-    `${preview ? '<div class="demo">Sample week · Changes here are temporary. ' + button("blank", "", "Start empty", "text") + button("import", "", "Import my timetable", "text") + "</div>" : ""}${[
-      s.error,
-      s.mailError,
-    ]
-      .filter(Boolean)
-      .map((e) => '<div class="error">' + esc(e) + "</div>")
-      .join("")}`;
+    button("settings", "settings", "", "square", "", "Settings") +
+    button("account", "", s.identity ? "My account" : "Sign in", "account");
+  $("#banner").innerHTML = [s.error, s.mailError]
+    .filter(Boolean)
+    .map((e) => '<div class="error">' + esc(e) + "</div>")
+    .join("");
   const start = monday(selected),
-    end = plus(start, 6),
-    month = (d) => pretty(d, { month: "long" });
-  const title =
-    month(start) === month(end)
-      ? month(start)
-      : pretty(start, { month: "short" }) +
-        " – " +
-        pretty(end, { month: "short" });
-  const weekNav = `<h1>${title} <span>${end.slice(0, 4)}</span></h1><div class="row pager">${button("prev", "left", "", "square", "", "Previous week")}${button("next", "right", "", "square", "", "Next week")}${button("today", "", "Today", "outline")}</div>`;
+    calendarView = view === "calendar";
+  const pager = `<div class="row pager">${button("prev", "left", "", "square", "", "Previous week")}${button("next", "right", "", "square", "", "Next week")}${button("today", "", "Today", "outline")}</div>`;
   $("#top").innerHTML =
-    `<div class="row heading">${view === "calendar" ? weekNav : `<h1>${view === "tasks" ? "Tasks" : "Study plan"}</h1>`}</div><div class="row actions">${view === "calendar" ? `<div class="switch">${button("week", "grid", "Week", mode === "week" ? "on" : "")}${button("agenda", "list", "Agenda", mode === "agenda" ? "on" : "")}</div>${button("import", "upload", "Import", "outline")}` : ""}${button("addTask", "plus", "Add task", "primary")}</div>`;
+    `<div class="row heading"><h1>${calendarView ? spanText(start) : view === "tasks" ? "Tasks" : "Study plan"}</h1>${calendarView ? pager : ""}</div><div class="row actions">${calendarView ? button("import", "upload", "Upload PDF", "outline") : ""}${button("addTask", "plus", "Add task", "primary")}</div>`;
   const content = $("#content");
   const scroll = $(".board")?.scrollLeft || 0,
     vertical = $(".board")?.scrollTop || 0;
-  content.innerHTML =
-    view === "calendar"
-      ? calendar(start)
-      : view === "tasks"
-        ? taskPage()
-        : study();
+  $(".layout").classList.toggle("dashboard", calendarView);
+  if (!$("#metrics"))
+    $("aside").insertAdjacentHTML(
+      "afterend",
+      '<section id="metrics" class="card" aria-label="Week summary"></section>',
+    );
+  if (calendarView) {
+    overview(start);
+    $(".weeklist").scrollTop = weekScroll;
+    if (quickActive) $("#quickTitle").focus({ preventScroll: true });
+  } else $("#side").innerHTML = "";
+  const title = `<div class="calTitle row between wrap"><h2>Weekly calendar</h2><small class="tip">${mode === "week" ? "Click any empty time to add a task." : "Choose + next to a day to add a task."}</small><div class="row"><small>${esc(s.zone.replace("America/", "").replaceAll("_", " "))}</small><div class="switch">${button("week", "grid", "Week", mode === "week" ? "on" : "")}${button("agenda", "list", "Agenda", mode === "agenda" ? "on" : "")}</div></div></div>`;
+  content.innerHTML = calendarView
+    ? (s.term?.meetings.length ? "" : uploadArea("inlineFile")) +
+      title +
+      calendar(start)
+    : view === "tasks"
+      ? taskPage()
+      : study();
   if ($(".board")) {
     $(".board").scrollLeft = scroll;
     $(".board").scrollTop = vertical;
   }
-  const pending = open(),
-    list = pending.slice(0, 5);
-  const day = classes(selected);
-  $("#side").innerHTML =
-    `<div class="card side"><div class="row between"><h2>${view === "calendar" ? "Upcoming tasks" : "Day outline"}</h2>${view === "calendar" ? button("tasks", "arrow", "", "square", "", "View all tasks") : button("calendar", "calendar", "", "square", "", "Calendar")}</div>
- ${view === "calendar" ? `<div class="sideList">${list.map((t) => taskRow(t, true)).join("") || '<p class="muted">All caught up. Add a task or connect your school in Settings.</p>'}</div>${button("tasks", "", "View all tasks" + (pending.length ? " (" + pending.length + ")" : ""), "wide soft")}` : `<p>${pretty(selected, { weekday: "long", month: "short", day: "numeric" })}</p>${day.map((m) => agendaItem(m)).join("") || '<p class="muted">No classes scheduled.</p>'}`}</div>`;
+  focusPanel();
 }
+
 function lanes(events) {
   let group = [],
     end = 0;
@@ -331,20 +425,19 @@ function lanes(events) {
 }
 function calendar(start) {
   const dates = days.map((_, i) => plus(start, i));
-  const all = dates.map((d) => lanes(classes(d)));
+  const all = dates.map((d) => lanes(schedule(d)));
   const due = dates.map((d) => open().filter((t) => dueDay(t) === d));
-  if (!s.term && !tasks().length)
-    return `<div class="card empty">${icon("calendar")}<h2>Build your first week</h2><p>Import an ACORN PDF, use a CSV, or add classes by hand.</p><div class="row">${button("import", "upload", "Import timetable", "primary")}${button("edit", "plus", "Add classes", "outline")}</div>${button("demo", "", "Explore sample week", "text")}</div>`;
+
   if (mode === "agenda")
     return (
-      `<div class="card agenda">${dates.map((d, i) => `<section><h3 class="${d === today ? "violet" : ""}">${days[i]} · ${pretty(d)}</h3>${all[i].map(agendaItem).join("") + due[i].map((t) => taskRow(t)).join("") || '<p class="muted">No scheduled items</p>'}</section>`).join("")}</div>` +
+      `<div class="card agenda">${dates.map((d, i) => `<section><div class="row between"><h3 class="${d === today ? "violet" : ""}">${days[i]} · ${pretty(d)}</h3>${button("slot", "plus", "", "square", d, "Add task on " + pretty(d))}</div>${all[i].map(agendaItem).join("") + due[i].map((t) => taskRow(t)).join("") || '<p class="muted">No scheduled items</p>'}</section>`).join("")}</div>` +
       footer()
     );
   const first = Math.floor(
     Math.min(480, ...all.flat().map((m) => minutes(m.start))) / 60,
   );
   const last = Math.ceil(
-    Math.max(1080, ...all.flat().map((m) => minutes(m.end))) / 60,
+    Math.max(1200, ...all.flat().map((m) => minutes(m.end))) / 60,
   );
   const hours = last - first;
   return `<div class="card board"><div class="grid" style="--hours:${hours}">
@@ -354,12 +447,27 @@ function calendar(start) {
  ${dates
    .map(
      (d, i) =>
-       `<div class="track ${i > 4 ? "weekend" : ""} ${d === today ? "current" : ""}">${all[
-         i
-       ]
+       `<div class="track ${i > 4 ? "weekend" : ""} ${d === today ? "current" : ""}">${Array.from(
+         { length: hours * 2 },
+         (_, j) => {
+           const time = clockValue(first * 60 + j * 30);
+           return button(
+             "slot",
+             "plus",
+             "",
+             "slot",
+             d + "T" + time,
+             "Add task on " + pretty(d) + " at " + time,
+           );
+         },
+       ).join("")}${all[i]
          .map((m) => {
            const h = minutes(m.end) - minutes(m.start);
-           return `<button class="event ${hue(m.code)} ${h < 60 ? "small" : ""}" data-act="meeting" data-id="${m.i}" title="${esc(m.code + " · " + m.section + " · " + m.room + " · " + m.start + "–" + m.end)}" style="top:calc(${(minutes(m.start) - first * 60) / 60} * var(--slot) + 2px);height:calc(${h / 60} * var(--slot) - 4px);left:calc(${(100 * m.lane) / m.columns}% + 3px);width:calc(${100 / m.columns}% - 6px)"><b>${esc(m.code)}</b><span>${esc(m.section)}${m.repeat > 1 ? " · 2w" : ""}</span>${h >= 60 ? `<span>${esc(m.room)}</span>` : ""}</button>`;
+           const name = m.task ? m.task.title : m.code,
+             detail = m.task
+               ? m.start + " – " + m.end
+               : m.section + (m.repeat > 1 ? " · 2w" : "");
+           return `<button class="event ${m.task ? "personal " + (m.task.done ? "finished" : "") : hue(m.code)} ${h < 60 ? "small" : ""}" data-act="${m.task ? "task" : "meeting"}" data-id="${m.task?.id || m.i}" title="${esc([name, m.section, m.room, m.start + "–" + m.end].filter(Boolean).join(" · "))}" style="top:calc(${(minutes(m.start) - first * 60) / 60} * var(--slot) + 2px);height:calc(${h / 60} * var(--slot) - 4px);min-height:19px;left:calc(${(100 * m.lane) / m.columns}% + 3px);width:calc(${100 / m.columns}% - 6px)"><b>${esc(name)}</b><span>${esc(detail)}</span>${!m.task && h >= 60 ? `<span>${esc(m.room)}</span>` : ""}</button>`;
          })
          .join(
            "",
@@ -368,20 +476,26 @@ function calendar(start) {
    .join("")}</div></div>${footer()}`;
 }
 function footer() {
-  return `<div class="foot row between"><span>${esc(s.term?.name || "Calendar")} · ${esc(s.zone)}</span>${s.term && (selected < s.term.start || selected > s.term.end) ? button("termStart", "calendar", "Go to term", "text") : ""}<div class="row">${!preview ? button("edit", "edit", "Edit timetable", "text") + button("ics", "download", "Export .ics", "text") : ""}</div></div>`;
+  return `<div class="foot row between"><span>${esc(s.term?.name || "Calendar")} · ${esc(s.zone)}</span>${s.term && (selected < s.term.start || selected > s.term.end) ? button("termStart", "calendar", "Go to term", "text") : ""}<div class="row">${button("edit", "edit", "Edit timetable", "text") + button("ics", "download", "Export .ics", "text")}</div></div>`;
 }
 function agendaItem(m) {
+  if (m.task)
+    return `<button data-act="task" data-id="${m.task.id}" class="agendaItem personal ${m.task.done ? "finished" : ""}"><b>${m.start} – ${m.end}</b> ${esc(m.task.title)}</button>`;
   return `<button data-act="meeting" data-id="${m.i}" class="agendaItem ${hue(m.code)}"><b>${m.start} – ${m.end}</b> ${esc([m.code, m.section, m.room].join(" · "))}</button>`;
 }
 function taskRow(t, compact = false) {
   const d = dueDay(t),
     late = t.due && t.due < Date.now() / 1000 && !t.done;
   const label = !d
-    ? "No date"
+    ? ""
     : (d === today ? "Today" : d === plus(today, 1) ? "Tomorrow" : pretty(d)) +
       " · " +
       local(t.due).slice(-5);
-  return `<div class="taskRow ${compact ? "compact" : ""} ${hue(t.course)} ${t.done ? "finished" : ""}"><button class="check" type="button" data-act="toggle" data-id="${t.id}" aria-label="${t.done ? "Reopen" : "Complete"} ${esc(t.title)}" ${t.submitted ? "disabled" : ""}>${t.done ? icon("check") : ""}</button><button type="button" data-act="task" data-id="${t.id}" class="taskMeta"><b>${esc(t.title)}</b><span><em>${esc(t.course)}</em><small class="${late || d === today ? "hot" : ""}">${late ? "Overdue · " : ""}${label}</small></span></button>${compact ? "" : `<small>${esc(t.source)}</small>`}</div>`;
+  const running = s.focus.active?.task === t.id && s.focus.active.since != null;
+  const timed = t.block
+    ? pretty(t.block.day) + " · " + t.block.start + "–" + t.block.end
+    : "";
+  return `<div class="taskRow ${compact ? "compact" : ""} ${hue(t.course)} ${t.done ? "finished" : ""}"><button class="check" type="button" data-act="toggle" data-id="${t.id}" aria-label="${t.done ? "Reopen" : "Complete"} ${esc(t.title)}" ${t.submitted ? "disabled" : ""}>${t.done ? icon("check") : ""}</button><button type="button" data-act="task" data-id="${t.id}" class="taskMeta"><b>${esc(t.title)}</b><span><em>${esc(t.course)}</em><small class="${late || d === today ? "hot" : ""}">${timed}${timed && label ? " · " : ""}${late ? "Overdue · " : label ? "Due " : ""}${label}</small></span></button><small data-spent="${t.id}"></small>${t.done ? "" : button("focusRow", running ? "pause" : "play", "", "focusRow", t.id, (running ? "Pause " : "Time ") + t.title)}</div>`;
 }
 function taskPage() {
   return `<div class="card pane"><div class="row between wrap"><div class="switch">${["Open", "Today", "Next 7 days", "Done"].map((f) => button("filter", "", f, f === filter ? "on" : "", f)).join("")}</div><input id="search" type="search" placeholder="Find a task or course" value="${esc(search)}" aria-label="Find task"></div><div id="results">${results()}</div></div>`;
@@ -398,10 +512,12 @@ function results() {
             ? t.done
             : !t.done &&
               (filter === "Open" ||
-                (filter === "Today" && dueDay(t) === today) ||
+                (filter === "Today" &&
+                  [dueDay(t), t.block?.day].includes(today)) ||
                 (filter === "Next 7 days" &&
-                  dueDay(t) >= today &&
-                  dueDay(t) < plus(today, 7)))),
+                  [dueDay(t), t.block?.day].some(
+                    (d) => d >= today && d < plus(today, 7),
+                  )))),
       )
       .map((t) => taskRow(t))
       .join("") || '<p class="muted">No matching tasks.</p>'
@@ -412,23 +528,47 @@ function modal(title, html, wide = false) {
   dialog.className = wide ? "large" : "";
   dialog.innerHTML = `<div class="row between dialogHead"><h2>${esc(title)}</h2>${button("close", "close", "", "square", "", "Close")}</div><div class="dialogBody">${html}</div>`;
   if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
 }
-function taskForm(t) {
+function taskForm(t, day = selected, time = "09:00") {
+  const active = s.focus.active,
+    same = t && active?.task === t.id,
+    running = same && active.since != null;
+  const clockControl =
+    t && !t.done
+      ? button(
+          "focusRow",
+          running ? "pause" : "play",
+          running ? "Pause timer" : same ? "Resume timer" : "Start timer",
+          "soft",
+          t.id,
+        )
+      : "";
   if (t && t.source !== "local") {
     modal(
       t.title,
-      `<p>${esc(t.course)} · ${esc(t.source)}</p><p>${t.due ? local(t.due).replace("T", " ") + " · " + s.zone : "No deadline"}</p>${t.url ? link(t.url, "Open assignment") : ""}<p>${t.submitted ? "Submitted or graded in Canvas." : "Completion is local only."}</p>${t.submitted ? "" : button("toggle", "check", t.done ? "Reopen" : "Mark complete", "primary", t.id)}`,
+      `<p>${esc(t.course)} · ${esc(t.source)}</p><p>${t.due ? local(t.due).replace("T", " ") + " · " + s.zone : "No deadline"}</p>${t.url ? link(t.url, "Open assignment") : ""}<p>${t.submitted ? "Submitted or graded in Canvas." : "Completion is local only."}</p><div class="row wrap">${clockControl}${t.submitted ? "" : button("toggle", "check", t.done ? "Reopen" : "Mark complete", "primary", t.id)}</div>`,
     );
     return;
   }
+  const block = t?.block || {
+    day,
+    start: time,
+    end: clockValue(Math.min(1439, minutes(time) + 60)),
+  };
+  const checked = !t || t.block;
   modal(
     t ? "Edit task" : "Add a task",
     `<form id="taskForm" data-id="${t?.id || ""}"><label>Task name<input name="title" required maxlength="200" autofocus placeholder="e.g. Finish problem set 3" value="${esc(t?.title)}"></label>
  <label>Course or category<input name="course" list="courses" maxlength="60" value="${esc(t?.course)}" placeholder="Personal"><datalist id="courses">${[...new Set(s.term?.meetings.map((m) => m.code) || [])].map((c) => `<option value="${esc(c)}">`).join("")}</datalist></label>
- <label>Due · ${s.zone} (optional)<input name="due" type="datetime-local" value="${t ? (t.due ? local(t.due) : "") : selected + "T23:59"}"></label>
- <div class="row between">${t ? button("delete", "trash", "Delete", "danger", t.id) : "<span></span>"}<button class="primary">Save task</button></div></form>`,
+ <label class="row"><input type="checkbox" id="book" ${checked ? "checked" : ""}>Show on calendar</label>
+ <fieldset id="schedule" ${checked ? "" : "hidden disabled"}><label>Date<input type="date" name="day" required value="${block.day}"></label><label>Start<input type="time" name="start" required value="${block.start}"></label><label>End<input type="time" name="end" required value="${block.end}"></label></fieldset>
+ <label>Deadline (optional) · ${esc(s.zone)}<input name="due" type="datetime-local" value="${t?.due ? local(t.due) : ""}"></label>
+ <div class="row between wrap">${clockControl}${t ? button("delete", "trash", "Delete", "danger", t.id) : "<span></span>"}<button class="primary">Save task</button></div></form>`,
   );
 }
+const downloadURL =
+  "https://github.com/Daniel-Chen-The-Creator/Northweek/archive/refs/heads/main.zip";
 function settings() {
   const zones = [
     "St_Johns",
@@ -456,25 +596,114 @@ function settings() {
     "Resolute",
   ].map((x) => "America/" + x);
   const integration = (name, type, details) =>
-    `<section><b>${name}</b><p>${details}</p>${s[type] ? button("disconnect", "", "Disconnect", "outline", type) : s[type === "gmail" ? "canGmail" : "canCanvas"] ? button("connect", "", "Connect " + name, "primary", type) : `<small>Add ${type === "gmail" ? "GOOGLE" : "CANVAS"}_CLIENT_ID and _CLIENT_SECRET to .env and restart. See README.</small>`}</section>`;
+    `<section><b>${name}</b><p>${details}</p>${s[type] ? button("disconnect", "", "Disconnect", "outline", type) : s[type === "gmail" ? "canGmail" : "canCanvas"] ? button("connect", "", "Connect " + name, "primary", type) : type === "gmail" ? button("googleSetup", "", "Set up Google", "outline") : "<small>Use the private calendar link below. For full access, see the Canvas setup in README.</small>"}</section>`;
   modal(
     "Settings",
     `<div class="settings"><label>Campus time zone<select id="zone">${zones.map((z) => `<option ${z === s.zone ? "selected" : ""}>${z}</option>`).join("")}</select></label>
  ${integration("Quercus / Canvas", "canvas", esc(s.canvasHost) + " · " + (s.canvas ? "Connected via OAuth" : s.feed ? "Calendar feed active" : "Connect your school account or add a private calendar feed below.") + `<br>Checks every ${s.poll}s while running. ${s.lastSync ? "Last sync " + local(s.lastSync).replace("T", " ") : ""}`)}
  ${!s.canvas ? `<section><b>Private calendar feed</b><p>In Quercus, open Calendar → Calendar Feed. Paste your private .ics link below. Dated items only. Keep this link secret.</p>${s.customFeed ? button("removeFeed", "", "Remove feed", "outline") : `<form id="feedForm"><input type="password" name="url" required maxlength="4096" aria-label="Calendar link" autocomplete="off" placeholder="${esc(s.canvasHost)}/…ics"><button class="outline">Connect calendar feed</button></form>`}</section>` : ""}
- ${integration("Gmail", "gmail", s.gmail ? "Sending alerts to " + esc(s.gmail) : "Email new items, deadline changes and 72-hour reminders to yourself. No inbox access.")}
+ ${integration("Gmail", "gmail", s.gmail ? "Sending alerts to " + esc(s.gmail) : "Email new items, deadline changes and 72-hour reminders to yourself. Enable the Gmail API in your Google project for sending. No inbox access.")}
  <section><b>Desktop alerts</b><p>With this page open, show alerts on this device.</p>${button("desktop", "", "Notification" in window && Notification.permission === "granted" && localStorage.desktop ? "Turn off" : "Enable alerts", "outline")}</section>
  <section><b>ChatGPT via Codex</b><p>${s.codex ? "CLI found. Use codex login in your terminal to sign in with ChatGPT." : "Install @openai/codex and run codex login, or copy the prompt from Study plan."}</p></section>
- <section><b>Timetable & data</b><p>Local storage · one active term. Save a calendar snapshot before replacing your timetable.</p><div class="row wrap">${button("edit", "edit", "Edit classes", "outline")}${button("import", "upload", "Import", "outline")}${!preview ? button("ics", "download", "Export .ics", "outline") : ""}</div></section></div>`,
+ <section><b>Share Northweek</b><p>Send a friend the public app. Their download starts with an empty planner. Your data stays on this computer.</p><div class="row wrap">${button("share", "", "Copy download link", "outline")}${link(downloadURL, "Download ZIP")}</div></section>
+ <section><b>Timetable & data</b><p>Local storage · one active term. Save a calendar snapshot before replacing your timetable.</p><div class="row wrap">${button("edit", "edit", "Edit classes", "outline")}${button("import", "upload", "Import", "outline")}${button("ics", "download", "Export .ics", "outline")}</div></section></div>`,
   );
+}
+function uploadArea(id) {
+  return `<label class="drop" for="${id}"><span class="uploadIcon">${icon("upload")}</span><div><strong>Upload your timetable PDF</strong><span>Drop an ACORN PDF here or click to browse. Review classes before saving.</span></div><b>Choose file</b><input type="file" accept=".pdf,.csv" id="${id}" aria-label="Choose timetable PDF or CSV"></label>`;
 }
 function upload() {
   modal(
-    "Import timetable",
-    `<label class="drop">${icon("upload")}<strong>Select PDF or CSV</strong><span>ACORN weekly view or timetable CSV · 6 MB</span><input type="file" accept=".pdf,.csv" id="file"></label>
- <p>The file stays on this computer. Review meeting times and choose term dates before saving. One term per import.</p><div class="row between"><a href="/template.csv" download>CSV template</a>${button("edit", "plus", "Enter manually", "outline")}</div>`,
+    "Upload timetable",
+    uploadArea("file") +
+      `<p>On ACORN, open Timetable & Exams and print one term’s weekly view to PDF. Choose a text-based file under 6 MB. Your file stays on this computer.</p><div class="row between"><a href="/template.csv" download>CSV template</a>${button("edit", "plus", "Enter manually", "outline")}</div>`,
   );
 }
+async function importFile(f) {
+  if (f.size > 6000000) throw Error("Please choose a file under 6 MB.");
+  if (!/\.(csv|pdf)$/i.test(f.name)) throw Error("Choose a PDF or CSV file.");
+  modal(
+    "Reading timetable",
+    '<p role="status">Finding your classes and meeting times…</p>',
+  );
+  const spinner = $(".dialogBody");
+  try {
+    const data = await api(
+      "preview/" + (/\.pdf$/i.test(f.name) ? "pdf" : "csv"),
+      f,
+    );
+    if (dialog.open && spinner.isConnected)
+      editor({
+        ...defaults(data.name),
+        meetings: data.meetings,
+        warnings: data.warnings || [],
+      });
+  } catch (err) {
+    if (dialog.open && spinner.isConnected) {
+      upload();
+      toast(err.message);
+    }
+  }
+}
+for (const kind of ["dragover", "dragleave", "drop"]) {
+  document.addEventListener(kind, (e) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    const drop = e.target.closest(".drop");
+    if (!drop) return;
+    drop.classList.toggle("dragging", kind === "dragover");
+    if (kind === "drop") {
+      if (e.dataTransfer.files.length !== 1)
+        return toast("Choose one timetable at a time.");
+      importFile(e.dataTransfer.files[0]).catch((err) => toast(err.message));
+    }
+  });
+}
+function account() {
+  const identity = s.identity;
+  modal(
+    identity ? "My account" : "Sign in",
+    `<p>${identity ? "Signed in with " + esc(identity.provider) + " · " + esc(identity.label) : "Optional. You can use your calendar and timer without an account."}</p>
+ <div class="loginButtons">${
+   identity
+     ? button("logout", "", "Sign out", "outline")
+     : button("login", "", "Continue with ChatGPT", "chatButton", "chatgpt") +
+       button(
+         s.canGmail ? "login" : "googleSetup",
+         "",
+         s.canGmail ? "Continue with Google" : "Set up Google sign-in",
+         "outline",
+         "google",
+       )
+ }</div>
+ <p>One local planner on this computer. Signing in verifies your identity. It does not sync, lock or switch your data.</p>
+ <p>Use Settings to connect Gmail reminders or set up ChatGPT study plans separately.</p>${button("settings", "settings", "Settings", "text")}`,
+  );
+}
+function setupGoogle() {
+  modal(
+    "Set up Google sign-in",
+    `<p>One-time setup on this computer. Use your own Google Cloud OAuth client.</p><ol><li>${link("https://console.cloud.google.com/auth/clients", "Create a web application client")} in your project. Add your email as a test user if needed.</li><li>Under Authorized redirect URIs, add these two addresses.<pre>http://127.0.0.1:8765/callback/google
+http://127.0.0.1:8765/callback/gmail</pre></li><li>Download the client JSON and choose it here. Only its client ID and secret are saved on this device.</li></ol><label>Choose Google client JSON<input id="googleFile" type="file" accept=".json"></label>`,
+  );
+}
+async function googleFile(file) {
+  if (file.size > 64000) throw Error("Choose a Google OAuth web client JSON.");
+  let obj;
+  try {
+    obj = JSON.parse(await file.text()).web;
+  } catch {}
+  if (!obj?.client_id || !obj.client_secret)
+    throw Error("Choose a Google OAuth web client JSON.");
+  await api("google-client", {
+    client_id: obj.client_id,
+    client_secret: obj.client_secret,
+  });
+  await refresh();
+  account();
+  toast("Ready. Continue with Google.");
+}
+
 function defaults(name) {
   const match = /(\d{4}) (Winter|Fall|Spring|Summer)/i.exec(name);
   const start = match
@@ -509,21 +738,22 @@ function meetingRow(m) {
  <select name="repeat" required aria-label="Weeks" class="${!m.repeat ? "choose" : ""}">${["Pick week", "Weekly", "Weeks 1, 3…", "Weeks 2, 4…"].map((r, i) => `<option value="${i || ""}" ${m.repeat === i ? "selected" : ""} ${!i ? "disabled" : ""}>${r}</option>`).join("")}</select>${button("remove", "close", "", "square", "", "Remove meeting")}</div>`;
 }
 function editor(data, focus) {
-  draft = data || structuredClone(!preview && s.term ? s.term : defaults(""));
+  draft = data || structuredClone(s.term ? s.term : defaults(""));
   if (!draft.meetings.length) draft.meetings.push(blankRow());
   modal(
-    "Review timetable",
+    data ? "Review " + draft.meetings.length + " classes" : "Edit timetable",
     `<form id="termForm"><div class="termFields">
  <label>Term<input name="name" maxlength="60" required value="${esc(draft.name)}"></label>
  <label>First day<input name="first" required type="date" value="${draft.start}"></label><label>Last day<input name="last" required type="date" value="${draft.end}"></label></div>
  <p>${data ? "Dates are estimates. Confirm against your faculty calendar. " : ""}Week 1 starts on the Monday of the first week. Skipped dates do not shift odd/even weeks.</p>
- <label>No classes on (comma-separated dates)<input name="skip" value="${esc(draft.skip.join(", "))}" placeholder="YYYY-MM-DD, YYYY-MM-DD"></label>
+ <label>No classes on (optional, separate dates with commas)<input name="skip" value="${esc(draft.skip.join(", "))}" placeholder="YYYY-MM-DD, YYYY-MM-DD"></label>
  ${draft.warnings?.map((w) => `<p class="error">${esc(w)}</p>`).join("") || ""}
- ${draft.meetings.some((m) => !m.repeat) ? '<p class="error">Alternating weeks detected. Choose the first lab week in the highlighted row.</p>' : ""}
+ ${draft.meetings.some((m) => !m.repeat) ? '<p id="alternating" class="error">Alternating weeks detected. Choose when each highlighted lab first meets, in week 1 or week 2.</p>' : ""}
  <div class="scrollRows"><div class="meetRow labels"><b>Course</b><b>Section</b><b>Day</b><b>Start</b><b>End</b><b>Room</b><b>Weeks</b></div><div id="rows">${draft.meetings.map(meetingRow).join("")}</div></div>
  <div class="row between wrap">${button("more", "plus", "Add class", "outline")}<span id="total">${draft.meetings.length} meetings</span><button class="primary">${data && live.term ? "Replace timetable" : "Save timetable"}</button></div></form>`,
     true,
   );
+  if (data && $(".choose")) $(".choose").scrollIntoView({ block: "center" });
   if (focus != null) {
     const row = $$("#rows .meetRow")[focus];
     row.scrollIntoView({ block: "center" });
@@ -544,9 +774,9 @@ function study() {
    !items.length
      ? "<p>Add an open task to start planning.</p>"
      : `<label>Daily study budget<select id="budget">${[30, 60, 90, 120, 180, 240].map((n) => `<option value="${n}" ${n === 120 ? "selected" : ""}>${n} minutes</option>`).join("")}</select></label>
- <p>Generate through your local Codex CLI signed in with ChatGPT. Only numbered deadlines, class times, current time and study budget are sent in the prompt. Uses your account limits.</p>
- <div class="row wrap">${!preview && s.codex ? button("generate", "plan", "Generate plan", "primary") : ""}${button("copy", "external", "Copy prompt for ChatGPT", "outline")}</div>
- <p id="planStatus" role="status">${preview ? "Exit the sample week to use Codex." : !s.codex ? "Codex CLI not detected. Copy the prompt and paste it into ChatGPT." : ""}</p>
+ <p>${s.codex ? "Generate a plan with Codex signed in to ChatGPT, or copy the prompt." : "Copy your schedule and paste it into ChatGPT to make a plan."} The prompt includes numbered deadlines, busy times, the current time and your daily budget. Task names stay here.</p>
+ <div class="row wrap">${s.codex ? button("generate", "plan", "Generate plan", "primary") : ""}${button("copy", "external", "Copy prompt for ChatGPT", "outline")}</div>
+ <p id="planStatus" role="status">${!s.codex ? "For automatic plans, see Settings → ChatGPT via Codex." : ""}</p>
  ${plan ? `<h3>Suggested schedule</h3><pre>${esc(plan.plan)}</pre><h3>Task key at generation</h3><ol>${plan.titles.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
  <h3>Current task key</h3>${items.map((t, i) => `<p><b>#${i + 1}</b> · ${esc(t.title)} · ${t.due ? local(t.due).replace("T", " ") : "No deadline"}</p>`).join("")}`
  }</div>`;
@@ -554,37 +784,14 @@ function study() {
 function promptText() {
   const busy = days.flatMap((_, i) => {
     let d = plus(today, i);
-    return classes(d).map((m) => d + " " + m.start + "–" + m.end);
+    return schedule(d).map((m) => d + " " + m.start + "–" + m.end);
   });
-  return `Create a realistic seven-day study plan starting ${now} with at most ${$("#budget").value} minutes per day. Use 25-minute blocks, avoid classes, prioritize deadlines and flag overdue or infeasible tasks. Classes: ${busy.join(", ")}. Task deadlines:\n${open()
+  return `Create a realistic seven-day study plan starting ${now} with at most ${$("#budget").value} minutes per day. Use 25-minute blocks, avoid the busy times, prioritize deadlines and flag overdue or infeasible tasks. Busy times: ${busy.join(", ")}. Task deadlines:\n${open()
     .slice(0, 20)
     .map((t, i) => "#" + (i + 1) + " " + (t.due ? local(t.due) : "unscheduled"))
     .join("\n")}`;
 }
-let target = Number(localStorage.target) || 0,
-  remaining = 1500;
-function timer() {
-  if (target) {
-    remaining = Math.max(0, Math.ceil((target - Date.now()) / 1000));
-    if (!remaining) {
-      target = 0;
-      delete localStorage.target;
-      toast("Focus session complete. Take a break.");
-      remaining = 1500;
-    }
-  }
-  const text = pad(Math.floor(remaining / 60)) + ":" + pad(remaining % 60);
-  if (
-    $("#digits") &&
-    Boolean(target) === $("#timer").classList.contains("running")
-  ) {
-    $("#digits").textContent = text;
-    return;
-  }
-  $("#timer").className = target ? "running" : "";
-  $("#timer").innerHTML =
-    `<b class="row">${icon("timer")} Focus timer</b><div id="digits">${text}</div><div class="row">${button("play", target ? "pause" : "play", target ? "Pause" : "Start", "timerBtn")}${button("reset", "reset", "", "square", "", "Reset timer")}</div>`;
-}
+
 async function act(b) {
   const { act: a, id } = b.dataset,
     t = s.tasks[id];
@@ -601,17 +808,80 @@ async function act(b) {
     await refresh();
     return alerts();
   }
-  if (a === "blank") {
-    sessionStorage.empty = "1";
-    leave();
+  if (a === "share") {
+    try {
+      await navigator.clipboard.writeText(downloadURL);
+      toast("Download link copied. Paste it to share the app.");
+    } catch {
+      modal(
+        "Share Northweek",
+        `<p>Copy this public download link.</p><input aria-label="Download link" readonly value="${downloadURL}">`,
+      );
+    }
     return;
   }
-  if (a === "demo") {
-    preview = true;
-    s = sample();
-    view = "calendar";
-    selected = today;
-    render();
+  if (a === "account") return account();
+  if (a === "logout") {
+    await api("signout", {});
+    await refresh();
+    dialog.close();
+    return toast("Signed out. Your local planner stays on this device.");
+  }
+  if (a === "login") {
+    location.assign((await api("login/" + id, {})).url);
+    return;
+  }
+  if (a === "googleSetup") return setupGoogle();
+  if (a === "slot") {
+    const [day, time] = id.split("T");
+    return taskForm(null, day, time);
+  }
+  if (a === "history") return studyHistory();
+  if (a === "editTime") return editTime(id);
+  if (a === "deleteTime") {
+    if (confirm("Delete this study interval and subtract its time?")) {
+      await changeTimer("delete", { record: id });
+      studyHistory();
+    }
+    return;
+  }
+  if (a === "start") return changeTimer("start", { task: chosen });
+  if (["pause", "resume", "finish"].includes(a)) {
+    await changeTimer(a);
+    if (a === "finish") toast("Time saved in History");
+    return;
+  }
+  if (a === "focusRow") {
+    if (b.closest("#taskForm")) {
+      const form = b.form,
+        fields = Object.fromEntries(new FormData(form));
+      if (
+        fields.title !== t.title ||
+        fields.course !== t.course ||
+        (fields.day || "") !== (t.block?.day || "") ||
+        fields.start !== t.block?.start ||
+        fields.end !== t.block?.end ||
+        fields.due !== (t.due ? local(t.due) : "")
+      ) {
+        toast("Save your changes before starting or pausing the timer.");
+        return;
+      }
+    }
+    const current = s.focus.active;
+    if (
+      current &&
+      current.task !== id &&
+      !confirm("Save the current timer and switch to " + t.title + "?")
+    )
+      return;
+    dialog.close();
+    if (current?.task === id)
+      return changeTimer(current.since == null ? "resume" : "pause");
+    if (current) {
+      await changeTimer("finish");
+    }
+    await changeTimer("start", { task: id });
+    toast("Timing " + t.title);
     return;
   }
   if (a === "import") return upload();
@@ -622,11 +892,11 @@ async function act(b) {
   }
   if (a === "remove") b.closest(".meetRow").remove();
   if (a === "more" || a === "remove") {
+    if (!$(".choose")) $("#alternating")?.remove();
     $("#total").textContent = $("#rows").children.length + " meetings";
     return;
   }
   if (a === "addTask") {
-    leave();
     return taskForm();
   }
   if (a === "task") return taskForm(t);
@@ -634,7 +904,7 @@ async function act(b) {
     const m = s.term.meetings[id];
     return modal(
       m.code,
-      `<h3>${esc(m.section)}</h3><p>${days[m.day]} · ${m.start} – ${m.end}</p><p>${esc(m.room)} · ${["", "Weekly", "Weeks 1, 3…", "Weeks 2, 4…"][m.repeat]}</p>${preview ? "" : button("editOne", "edit", "Edit timetable", "outline", id)}`,
+      `<h3>${esc(m.section)}</h3><p>${days[m.day]} · ${m.start} – ${m.end}</p><p>${esc(m.room)} · ${["", "Weekly", "Weeks 1, 3…", "Weeks 2, 4…"][m.repeat]}</p>${button("editOne", "edit", "Edit timetable", "outline", id)}`,
     );
   }
   if (a === "editOne") return editor(null, Number(id));
@@ -642,7 +912,7 @@ async function act(b) {
     selected = id;
     modal(
       pretty(id, { weekday: "long", month: "long", day: "numeric" }),
-      `<h3>Classes</h3>${classes(id).map(agendaItem).join("") || "<p>No classes scheduled</p>"}<h3>Due</h3>${
+      `<h3>Schedule</h3>${schedule(id).map(agendaItem).join("") || "<p>No events scheduled</p>"}<h3>Due</h3>${
         open()
           .filter((t) => dueDay(t) === id)
           .map((t) => taskRow(t))
@@ -656,16 +926,15 @@ async function act(b) {
     selected = plus(selected, a === "prev" ? -7 : 7);
   if (a === "today") selected = today;
   if (a === "termStart") selected = s.term.start;
-  if (a === "play" || a === "reset") {
-    target = target || a === "reset" ? 0 : Date.now() + remaining * 1000;
-    localStorage.target = String(target);
-    if (a === "reset") remaining = 1500;
-    return timer();
-  }
+
   if (a === "toggle" || a === "delete") {
-    if (a === "delete" && !confirm("Delete this personal task?")) return;
-    if (preview) t.done = !t.done;
-    else {
+    if (
+      a === "delete" &&
+      !confirm("Delete this personal task? Its study history will stay.")
+    )
+      return;
+    plan = null;
+    {
       await api(
         "tasks/" +
           id +
@@ -773,31 +1042,31 @@ document.addEventListener("change", async (e) => {
   try {
     if (el.id === "zone") {
       await api("zone", { zone: el.value });
-      if (preview) s.zone = el.value;
+
       await refresh();
       toast("Time zone saved");
     }
-    if (el.name === "repeat") el.classList.remove("choose");
-    if (el.id === "file" && el.files[0]) {
-      const f = el.files[0];
-      el.value = "";
-      if (f.size > 6000000) throw Error("Choose a file under 6 MB.");
-      el.disabled = true;
-      try {
-        const data = await api(
-          "preview/" + (f.name.toLowerCase().endsWith(".pdf") ? "pdf" : "csv"),
-          f,
-        );
-        if (el.isConnected && dialog.open)
-          editor({
-            ...defaults(data.name),
-            meetings: data.meetings,
-            warnings: data.warnings,
-          });
-      } finally {
-        el.disabled = false;
-      }
+    if (el.name === "repeat") {
+      el.classList.remove("choose");
+      if (!$(".choose")) $("#alternating")?.remove();
     }
+    if (el.id === "focusTask") {
+      chosen = el.value;
+      tick();
+    }
+    if (el.id === "book")
+      $("#schedule").disabled = $("#schedule").hidden = !el.checked;
+    if (el.name === "start" && el.form?.id === "taskForm" && el.value) {
+      el.form.elements.end.value = clockValue(
+        Math.min(1439, minutes(el.value) + 60),
+      );
+    }
+    if (["file", "inlineFile"].includes(el.id) && el.files[0]) {
+      const file = el.files[0];
+      el.value = "";
+      await importFile(file);
+    }
+    if (el.id === "googleFile" && el.files[0]) await googleFile(el.files[0]);
   } catch (err) {
     toast(err.message);
   }
@@ -809,6 +1078,28 @@ document.addEventListener("submit", async (e) => {
   const b = e.submitter;
   if (b) b.disabled = true;
   try {
+    if (f.id === "editTimeForm") {
+      const [h, m, sec] = fields.duration.split(":").map(Number);
+      await changeTimer("edit", {
+        record: f.dataset.id,
+        duration: (h * 3600 + m * 60 + sec) * 1000,
+      });
+      return studyHistory();
+    }
+    if (f.id === "quick") {
+      if (!fields.title.trim())
+        throw Error("Enter a goal to add to this week.");
+      await api("tasks", {
+        title: fields.title.trim(),
+        week: f.dataset.week,
+        course: "Weekly goal",
+      });
+      $("#quickTitle").value = "";
+      plan = null;
+      await refresh();
+      $("#quickTitle").focus({ preventScroll: true });
+      return toast("Added to your week. Press ▶ beside it to start timing.");
+    }
     if (f.id === "feedForm") {
       await api("feed", { url: fields.url });
       dialog.close();
@@ -817,6 +1108,8 @@ document.addEventListener("submit", async (e) => {
       return;
     }
     if (f.id === "termForm") {
+      if (fields.first > fields.last)
+        throw Error("The last day must be on or after the first day.");
       const meetings = $$("#rows .meetRow").map((row) =>
         Object.fromEntries(
           Array.from(row.querySelectorAll("input,select")).map((el) => [
@@ -830,6 +1123,8 @@ document.addEventListener("submit", async (e) => {
         .split(",")
         .map((d) => d.trim())
         .filter(Boolean);
+      if (skip.some((d) => !/^\d{4}-\d\d-\d\d$/.test(d)))
+        throw Error("Use YYYY-MM-DD for skipped dates, separated by commas.");
       if (meetings.some((m) => m.end <= m.start))
         throw Error("End time must be later than start time.");
       if (!meetings.length && !confirm("Clear all meetings?")) return;
@@ -842,17 +1137,39 @@ document.addEventListener("submit", async (e) => {
       await api("term", { name, start, end, skip, meetings });
       selected = today >= start && today <= end ? today : start;
       view = "calendar";
-      preview = false;
+      if (
+        selected === start &&
+        index(start) > 0 &&
+        plus(monday(start), 7) <= end &&
+        !meetings.some((m) => m.day >= index(start) && m.repeat !== 3)
+      )
+        selected = plus(monday(start), 7);
     } else {
+      if (!fields.title.trim()) throw Error("Give your task a name.");
       fields.due = fields.due || null;
+      if (fields.start && fields.end <= fields.start)
+        throw Error("Choose a later end time.");
+      fields.block = fields.day
+        ? { day: fields.day, start: fields.start, end: fields.end }
+        : null;
+      fields.week = s.tasks[f.dataset.id]?.week || monday(selected);
+      for (const key of ["day", "start", "end"]) delete fields[key];
       await api("tasks" + (f.dataset.id ? "/" + f.dataset.id : ""), fields);
+      if (fields.block) selected = fields.block.day;
+      else if (fields.due) selected = fields.due.slice(0, 10);
       filter = "Open";
       search = "";
     }
     plan = null;
     dialog.close();
     await refresh();
-    toast("Saved locally");
+    toast(
+      f.id === "termForm"
+        ? "Timetable saved. Click any free time to add a task."
+        : "Task saved",
+    );
+    if (f.id === "termForm" && view === "calendar")
+      $(".calTitle").scrollIntoView({ block: "start" });
   } catch (err) {
     toast(err.message);
   } finally {
@@ -860,15 +1177,17 @@ document.addEventListener("submit", async (e) => {
   }
 });
 dialog.addEventListener("close", () => document.body.append($("#toast")));
-timer();
-setInterval(timer, 250);
+setInterval(tick, 250);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refresh(false).catch(() => {});
+});
 refresh()
   .then(() => {
     if (location.hash) {
       toast(
         location.hash === "#connected"
           ? "Account connected"
-          : "Connection failed. Check OAuth settings and retry.",
+          : "Sign-in failed or was cancelled. Check the account setup in README and try again.",
       );
       history.replaceState(null, "", "/");
     }

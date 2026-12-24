@@ -3,7 +3,9 @@
 import base64
 import hashlib
 import os
+import secrets
 import time
+import uuid
 from datetime import datetime
 from datetime import time as clock
 from email.message import EmailMessage
@@ -11,6 +13,7 @@ from urllib.parse import urlencode, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
+import jwt
 from icalendar import Calendar
 
 from .store import db, digest
@@ -38,7 +41,14 @@ if not valid_url(CANVAS) or urlparse(CANVAS).path or (FEED and not valid_url(FEE
     raise RuntimeError("Use an HTTPS Canvas origin and a trusted HTTPS calendar feed.")
 
 
-def config(provider):
+def config(provider, s=None):
+    if provider == "gmail" and not os.getenv("GOOGLE_CLIENT_ID"):
+        if s is None:
+            with db() as local:
+                return config(provider, local)
+        if "googleClient" in s:
+            return s["googleClient"]
+
     p = "GOOGLE" if provider == "gmail" else "CANVAS"
     return {
         "client_id": os.getenv(p + "_CLIENT_ID"),
@@ -252,3 +262,114 @@ def mail(rows, zone):
         timeout=15,
         trust_env=False,
     ).raise_for_status()
+
+
+# Identity-only sign-in uses no Gmail permission or ChatGPT plan tokens.
+ISSUER = "https://auth.openai.com"
+RESOURCE = "https://api.openai.com/v1"
+DYNAMIC = "dynamic_agent_client"
+KEYS = jwt.PyJWKClient(ISSUER + "/.well-known/jwks.json", timeout=8)
+
+
+def begin_login(provider, state, s):
+    verifier = secrets.token_urlsafe(48)
+    nonce = secrets.token_urlsafe(24)
+    params = dict(
+        response_type="code",
+        state=state,
+        nonce=nonce,
+        code_challenge_method="S256",
+        code_challenge=base64.urlsafe_b64encode(
+            hashlib.sha256(verifier.encode()).digest()
+        )
+        .decode()
+        .rstrip("="),
+    )
+    if provider == "chatgpt":
+        url = ISSUER + "/api/accounts/authorize"
+        reg = s.get("registration", {})
+        params.update(
+            client_id=reg.get("id", DYNAMIC),
+            ext_agent_host_id=s.setdefault("installation", uuid.uuid4().urn),
+            redirect_uri=ORIGIN + "/auth/callback",
+            scope="openid profile email",
+            resource=RESOURCE,
+        )
+        if not reg:
+            params["agent_name_hint"] = "Northweek"
+    else:
+        url = "https://accounts.google.com/o/oauth2/v2/auth"
+        params.update(
+            client_id=config("gmail", s)["client_id"],
+            redirect_uri=ORIGIN + "/callback/google",
+            scope="openid email",
+            prompt="select_account",
+        )
+    return url + "?" + urlencode(params), dict(
+        verifier=verifier,
+        nonce=nonce,
+        id=params["client_id"],
+        redirect=params["redirect_uri"],
+    )
+
+
+def finish_login(provider, attempt, code, issued):
+    cid = attempt["id"]
+    form = dict(
+        grant_type="authorization_code",
+        code=code,
+        code_verifier=attempt["verifier"],
+        redirect_uri=attempt["redirect"],
+    )
+    if provider == "chatgpt":
+        if cid == DYNAMIC:
+            if not issued or issued == DYNAMIC or len(issued) > 512:
+                raise ValueError("Missing registration")
+            cid = issued
+        elif issued and cid != issued:
+            raise ValueError("Unexpected registration")
+        url = ISSUER + "/api/accounts/oauth/token"
+        form.update(client_id=cid, resource=RESOURCE)
+    else:
+        url = GOOGLE
+        form.update(config("gmail"))
+        if cid != form["client_id"]:
+            raise ValueError("Configuration changed")
+    with httpx.Client(timeout=15, trust_env=False) as client:
+        token = client.post(url, data=form).raise_for_status().json()
+        if provider == "chatgpt":
+            raw = token["id_token"]
+            key = KEYS.get_signing_key_from_jwt(raw)
+            info = jwt.decode(
+                raw,
+                key.key,
+                algorithms=["RS256", "ES256"],
+                issuer=ISSUER,
+                audience=cid,
+                options={"require": ["exp", "iss", "sub", "aud", "nonce"]},
+            )
+            if info["nonce"] != attempt["nonce"] or info.get("azp", cid) != cid:
+                raise ValueError("Invalid identity")
+        else:
+            info = (
+                client.get(
+                    "https://openidconnect.googleapis.com/v1/userinfo",
+                    headers={"Authorization": "Bearer " + token["access_token"]},
+                )
+                .raise_for_status()
+                .json()
+            )
+            if info.get("email_verified") is not True:
+                raise ValueError("Unverified account")
+    if not info.get("sub"):
+        raise ValueError("Missing subject")
+    with db() as s:
+        if provider == "chatgpt":
+            reg = dict(id=cid, sub=info["sub"])
+            if attempt["id"] != DYNAMIC and s.get("registration") != reg:
+                raise ValueError("Account changed")
+            s["registration"] = reg
+        s["identity"] = dict(
+            provider="ChatGPT" if provider == "chatgpt" else "Google",
+            label=info.get("email") or info.get("name") or "Connected",
+        )
