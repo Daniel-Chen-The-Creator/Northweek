@@ -2333,3 +2333,69 @@ dialog pre {
     grid-template-columns: repeat(3, 1fr);
   }
 }
+
+/* Connection status and local developer checks */
+.schoolPanel .connectionState {
+  font-size: 12px;
+  padding: 5px 9px;
+  background: var(--soft);
+  color: var(--purple);
+  border-radius: 12px;
+  font-weight: 600;
+}
+.schoolPanel .attention,
+.schoolPanel .syncProblem {
+  background: #fff5dc;
+  color: #855218;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.syncCounts {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  background: #f4f7fd;
+  border-radius: 10px;
+  margin: 12px 0;
+}
+.syncCounts span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.syncCounts b {
+  color: #172e49;
+  font-size: 16px;
+}
+#quercusTest {
+  display: grid;
+  gap: 14px;
+}
+#quercusTest small {
+  line-height: 1.5;
+}
+#quercusTest .rememberDev {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rememberDev input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--purple);
+}
+#testStatus {
+  color: #885622;
+  font-size: 13px;
+  line-height: 1.45;
+}
+#testStatus:empty {
+  display: none;
+}
+.schoolPanel p {
+  overflow-wrap: anywhere;
+}
+.taskRow .taskMeta span {
+  flex-wrap: wrap;
+}
