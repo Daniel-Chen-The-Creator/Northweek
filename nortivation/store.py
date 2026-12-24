@@ -120,7 +120,7 @@ def reconcile(s, rows, source, now):
         if t["source"] == "Canvas" and not t["due"]:
             t["week"] = (prior or {}).get("week", week) if t["done"] else week
         if prior:
-            for field in ("estimatedHours", "priority"):
+            for field in ("estimatedHours", "priority", "weekPicks"):
                 if field in prior:
                     t[field] = prior[field]
         keep[t["id"]] = t

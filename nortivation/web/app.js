@@ -218,7 +218,7 @@ function spanText(start) {
   );
 }
 function withinWeek(t, w) {
-  return [t.week, t.block?.day, dueDay(t)].some((d) => d && monday(d) === w);
+  return s.taskWeeks[t.id]?.includes(w) === true;
 }
 function importance(t) {
   return t.priority === "High" ? 1 : t.priority === "Low" ? -1 : 0;
@@ -317,9 +317,7 @@ function unscheduled(w, items) {
   if (a?.since != null) record(a.task, Math.max(0, Date.now() - a.since));
   const result = [];
   for (const t of weekTasks(w)) {
-    const d = dueDay(t) || t.week || t.block?.day;
-    if (t.done || !d || monday(d) !== w || (t.block && !t.estimatedHours))
-      continue;
+    if (t.done || (t.block && !t.estimatedHours)) continue;
     let left =
       Math.max(1, Math.round((t.estimatedHours || 1) * 60)) -
       Math.floor((spent.get(t.id) || 0) / 60000);
@@ -416,8 +414,8 @@ async function makeWeek(week, limits) {
   await refresh();
   const n = result.slots.length;
   if (!n && !result.missing.length && !weekTasks(week).some((t) => !t.done)) {
-    $("#quickTitle")?.focus();
-    return toast("Add a goal for this week, then generate your plan.");
+    $("#weekShelf").scrollIntoView({ block: "nearest" });
+    return toast("Pick a suggestion or add a task for this week first.");
   }
   toast(
     result.missing.length
@@ -450,7 +448,7 @@ function overview(w) {
   const top = `<div class="row wrap weeklyTop"><h2 class="row">${icon("tasks")}Weekly to-do</h2>${weekSwitch(w)}<span class="counter">${done} of ${todo.length} done</span></div>
  <div class="progress" role="progressbar" aria-label="Weekly completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}"><div style="width:${progress}%"></div></div>`;
   $("#side").innerHTML = `<section class="card weekly">${top}
- <div class="weeklist">${todo.length ? todo.map((t) => taskRow(t, true)).join("") : `<div class="blankWeek"><div class="emptyCheck">${icon("check")}</div><div><b>No tasks this week</b><span>Add a goal below or choose a time on the calendar.</span></div></div>`}</div>
+ <div class="weeklist">${todo.length ? todo.map((t) => taskRow(t, true)).join("") : `<div class="blankWeek"><div class="emptyCheck">${icon("check")}</div><div><b>No tasks this week</b><span>Add a goal below or pick a suggestion under Study plan.</span></div></div>`}</div>
  <form id="quick" data-week="${w}"><input id="quickTitle" aria-label="Weekly goal" name="title" maxlength="200" required placeholder="Add a goal for this week…" value="${esc(prev)}"><button class="primary">${icon("plus")}Add</button></form></section>`;
   const week = days.map((_, i) => plus(w, i));
   const countTime = (list) =>
@@ -460,35 +458,116 @@ function overview(w) {
   $("#metrics").innerHTML =
     `<div>${icon("calendar")}<span>Class time</span><b>${totalHours(countTime(courses))}</b></div><div>${icon("clock")}<span>Planned tasks</span><b>${totalHours(countTime(planned))}</b></div><div>${icon("timer")}<span>Time studied</span><b id="weekTime">00:00:00</b></div><div>${icon("list")}<span>Open this week</span><b>${todo.length - done}</b></div>`;
 }
+function weekSuggestions(w) {
+  const term = s.term,
+    courseIds = new Set(s.courseUpdates?.courseIds || []);
+  const end = plus(w, 6);
+  return open().filter((t) => {
+    if (t.source !== "Canvas" || withinWeek(t, w) || t.submitted) return false;
+    const due = dueDay(t);
+    if (due ? due < w || due > end : t.week !== w) return false;
+    // Without a saved timetable only an explicit deadline identifies the week.
+    if (!term?.meetings.length) return !!due;
+    const cid = /^canvas-(\d+)-/.exec(t.id)?.[1];
+    return (
+      courseIds.has(Number(cid)) &&
+      w <= term.end &&
+      end >= term.start &&
+      (!due || (term.start <= due && due <= term.end))
+    );
+  });
+}
+
+function weekChip(t, suggestion) {
+  const deadline = t.due
+    ? "Due " +
+      pretty(
+        dueDay(t),
+        monday(dueDay(t)) === monday(selected)
+          ? { weekday: "short" }
+          : undefined,
+      ) +
+      " " +
+      local(t.due).slice(-5)
+    : t.block
+      ? pretty(t.block.day) + " " + t.block.start
+      : t.source === "Canvas"
+        ? "No deadline"
+        : "";
+  const meta = [t.course, deadline].filter(Boolean).join(" · ");
+  const text = `<span class="pickLabel"><b>${esc(t.title)}</b><small><span>${esc(t.course)}</span>${deadline ? " · " + esc(deadline) : ""}</small></span>`;
+  const label = esc(t.title + " · " + meta);
+  if (suggestion)
+    return `<button type="button" class="pickChip suggested ${hue(t.course)}" data-act="pickWeek" data-id="${esc(t.id)}" title="Add to this week · ${label}" aria-label="Add to this week · ${label}">${icon("plus")}${text}</button>`;
+  return `<div class="pickChip mine ${hue(t.course)} ${t.done ? "pickedDone" : ""}">
+    <button type="button" data-act="toggle" data-id="${esc(t.id)}" class="pickCheck" aria-label="${t.done ? "Reopen" : "Complete"} ${esc(t.title)}" ${t.submitted ? "disabled" : ""}>${t.done ? icon("check") : ""}</button>
+    <button type="button" class="pickOpen" data-act="task" data-id="${esc(t.id)}" title="${label}">${text}</button>
+    ${button("unpickWeek", "close", "", "pickRemove", t.id, "Remove from this week · " + t.title)}
+  </div>`;
+}
+
+const weekMarkup = new WeakMap();
+function weekShelf(w) {
+  const recommendations = weekSuggestions(w),
+    mine = weekTasks(w);
+  if (!$("#weekShelf")) {
+    $("#weekPlanner").insertAdjacentHTML(
+      "afterend",
+      `<section class="card" id="weekShelf" aria-label="Weekly tasks">
+    <section aria-labelledby="recTitle">
+      <div class="pickHead row between wrap"><h3 id="recTitle" class="row">${icon("plan")}Quercus suggestions <small id="recCount"></small></h3><span id="recWeek"></span></div>
+      <div id="suggestedTasks" class="pickList"></div>
+    </section>
+    <section aria-labelledby="myWeekTitle">
+      <div class="pickHead row between wrap"><h3 id="myWeekTitle" class="row">${icon("tasks")}My tasks <small id="myCount"></small></h3>
+        <form id="weekAdd"><input name="title" aria-label="Add a task to this week" placeholder="Add a task for this week…" required maxlength="200" autocomplete="off"><button class="primary" aria-label="Add to this week">${icon("plus")}Add</button></form>
+      </div>
+      <div id="myWeekTasks" class="pickList"></div>
+    </section></section>`,
+    );
+  }
+  const form = $("#weekAdd");
+  const newWeek = form.dataset.week !== w;
+  form.dataset.week = w;
+  $("#recWeek").textContent = spanText(w);
+  $("#recCount").textContent = recommendations.length;
+  $("#myCount").textContent = mine.length;
+  const empty = !s.canvas
+    ? `Connect Quercus for assignment suggestions. ${button("settings", "", "Settings", "text")}`
+    : s.error
+      ? "Sync paused. Check Quercus in Settings."
+      : mine.some((t) => t.source === "Canvas")
+        ? "No more suggestions for this week."
+        : "No matching Quercus assignments this week.";
+  for (const [el, list, isSuggestion, msg] of [
+    [$("#suggestedTasks"), recommendations, true, empty],
+    [
+      $("#myWeekTasks"),
+      mine,
+      false,
+      "Click a suggestion or add a task to get started.",
+    ],
+  ]) {
+    const content =
+      list.map((t) => weekChip(t, isSuggestion)).join("") ||
+      `<p class="pickEmpty">${msg}</p>`;
+    if (weekMarkup.get(el) !== content) {
+      el.innerHTML = content;
+      weekMarkup.set(el, content);
+    }
+    if (newWeek) el.scrollTop = 0;
+  }
+}
+
 function focusPicker() {
   if (s.focus.active) return;
-  const scoped = !!s.term?.meetings.length;
-  const inTerm = (t) => {
-    if (!scoped || t.source === "local") return true;
-    if (t.source === "Canvas") {
-      const courseId = /^canvas-(\d+)-/.exec(t.id)?.[1];
-      if (!s.courseUpdates?.courseIds?.includes(Number(courseId))) return false;
-    }
-    const day = dueDay(t);
-    return !day || (day >= s.term.start && day <= s.term.end);
-  };
-  let all = !scoped || !!(chosen && !inTerm(s.tasks[chosen]));
+  const w = monday(selected);
   modal(
-    "Choose a task",
+    "Search this week",
     `<div id="focusChooser">
-    <div class="focusQuery">${icon("search")}<input type="search" id="focusQuery" aria-label="Search tasks or courses" placeholder="Search tasks or courses" autocomplete="off" autofocus></div>
-    <div class="row wrap between focusFilters">
-      ${
-        scoped
-          ? `<div class="row switch" role="group" aria-label="Task filter">
-      <button type="button" data-scope="term">This term</button>
-      <button type="button" data-scope="all">All open</button></div>`
-          : ""
-      }
-      <small id="focusCount" role="status"></small>
-    </div>
-    <div id="focusMatches" role="group" aria-label="Study options"></div>
-    <small class="focusHint">${scoped ? "This term includes your own tasks. " : ""}Choose one, then press Start.</small>
+    <div class="focusQuery">${icon("search")}<input type="search" id="focusQuery" aria-label="Search this week's tasks" placeholder="Search tasks or courses" autocomplete="off" autofocus></div>
+    <div class="row wrap between focusFilters"><small>${esc(spanText(w))}</small><small id="focusCount" role="status"></small></div>
+    <div id="focusMatches" role="group" aria-label="Tasks in your week"></div>
     </div>`,
   );
   const picker = $("#focusChooser"),
@@ -501,58 +580,39 @@ function focusPicker() {
       .replace(/[^\p{L}\p{N}]/gu, "");
   function draw() {
     const terms = input.value.trim().split(/\s+/).map(fold).filter(Boolean);
-    const matches = (text) => {
-      const key = fold(text);
+    const items = weekTasks(w).filter((t) => !t.done);
+    const rows = items.filter((t) => {
+      const key = fold(t.title + " " + t.course);
       return terms.every((part) => key.includes(part));
-    };
-    const rows = open().filter(
-      (t) => (all || inTerm(t)) && matches(t.title + " " + t.course),
-    );
-    for (const btn of picker.querySelectorAll("[data-scope]")) {
-      const on = (btn.dataset.scope === "all") === all;
-      btn.classList.toggle("on", on);
-      btn.setAttribute("aria-pressed", String(on));
-    }
+    });
     $("#focusCount").textContent =
       rows.length + (rows.length === 1 ? " task" : " tasks");
-    if (matches("General study"))
-      rows.unshift({
-        id: "",
-        title: "General study",
-        course: "Track time without a task",
-      });
     results.innerHTML =
       rows
-        .map((t) => {
-          const date = t.due
-            ? " · Due " +
-              pretty(dueDay(t), {
-                month: "short",
-                day: "numeric",
-                year: "numeric",
-              })
-            : "";
-          return `<button type="button" data-choice="${esc(t.id)}" aria-pressed="${t.id === chosen}">
-        <span><b>${esc(t.title)}</b><small>${esc(t.course)}${date}</small></span>${icon(t.id === chosen ? "check" : "right")}</button>`;
-        })
+        .map(
+          (
+            t,
+          ) => `<button type="button" data-choice="${esc(t.id)}" aria-pressed="${t.id === chosen}">
+        <span><b>${esc(t.title)}</b><small>${esc(t.course)}${t.due ? " · Due " + pretty(dueDay(t)) : ""}</small></span>${icon(t.id === chosen ? "check" : "right")}</button>`,
+        )
         .join("") ||
-      `<p class="noFocusMatch">No matching tasks. ${all ? "Try a different search." : "Try All open."}</p>`;
+      `<p class="noFocusMatch">${items.length ? "No matching tasks this week." : "No open tasks. Add one under Study plan."}</p>`;
     results.scrollTop = 0;
   }
   picker.onclick = (e) => {
-    const btn = e.target.closest("button");
+    const btn = e.target.closest("[data-choice]");
     if (!btn) return;
-    if (btn.dataset.scope) {
-      all = btn.dataset.scope === "all";
-      draw();
-      input.focus();
-      return;
-    }
-    const id = btn.dataset.choice;
-    if (id == null) return;
-    if (s.focus.active || (id && (!s.tasks[id] || s.tasks[id].done))) {
+    const id = btn.dataset.choice,
+      t = s.tasks[id];
+    if (
+      s.focus.active ||
+      !t ||
+      t.done ||
+      w !== monday(selected) ||
+      !withinWeek(t, w)
+    ) {
       dialog.close();
-      return toast("Task or timer changed. Check your timer and try again.");
+      return toast("Your week changed. Please choose again.");
     }
     chosen = id;
     dialog.close();
@@ -580,18 +640,23 @@ function focusPicker() {
 function focusPanel() {
   const a = s.focus.active,
     running = a?.since != null;
+  const current = weekTasks(monday(selected)).filter((t) => !t.done);
   if (a) chosen = a.task;
-  else if (!s.tasks[chosen] || s.tasks[chosen].done) chosen = "";
+  else if (!current.some((t) => t.id === chosen)) chosen = "";
   const task = s.tasks[chosen];
   const label = task ? `${task.title} · ${task.course}` : "General study";
+  const controls = a
+    ? `<div class="currentFocus" title="${esc(label)}">${icon("timer")}<span>${esc(label)}</span></div>`
+    : `<div class="chooseFocus">
+      <button type="button" class="focusSearch" data-act="focusPicker" title="Search this week's tasks" aria-label="Search this week's tasks" aria-haspopup="dialog">${icon("search")}</button>
+      <select id="focusTask" aria-label="Select task to time" title="${esc(label)}"><option value="">General study</option>
+      ${current.map((t) => `<option value="${esc(t.id)}" ${t.id === chosen ? "selected" : ""}>${esc(t.title)} · ${esc(t.course)}</option>`).join("")}</select></div>`;
   $("#timer").className = "card" + (running ? " running" : "");
   $("#timer").innerHTML =
     `<div class="scene"></div><div class="row between"><h2 class="row">${icon("timer")}Focus timer</h2>${button("history", "clock", "History", "historyBtn")}</div>
- <div class="watch"><span id="digits" role="timer">00:00:00</span><span class="status">${running ? "Running · continues when you close the tab" : a ? "Paused" : open().length ? "Choose a task below or start general study" : "Start now or add a task first"}</span></div>
- <div class="focusActions"><button type="button" id="focusTask" data-act="focusPicker" aria-haspopup="dialog" title="${esc(label)}" aria-label="${a ? "Timing" : "Search tasks or courses"} · ${esc(label)}" ${a ? "disabled" : ""}>
- ${icon(a ? "timer" : "search")}<span>${esc(label)}</span>${a ? "" : icon("right")}</button>
- ${a ? button(running ? "pause" : "resume", running ? "pause" : "play", running ? "Pause" : "Resume", "primary") + button("finish", "check", "Finish", "outline") : button("start", "play", "Start", "primary")}</div>
- <div class="focusFooter"><span id="taskTime"></span><span>Total <b id="totalTime"></b></span></div>`;
+    <div class="watch"><span id="digits" role="timer">00:00:00</span><span class="status">${running ? "Running · continues when you close the tab" : a ? "Paused" : current.length ? "Pick a task for " + esc(spanText(monday(selected))) : "Start now or add a task to this week"}</span></div>
+    <div class="focusActions">${controls}${a ? button(running ? "pause" : "resume", running ? "pause" : "play", running ? "Pause" : "Resume", "primary") + button("finish", "check", "Finish", "outline") : button("start", "play", "Start", "primary")}</div>
+    <div class="focusFooter"><span id="taskTime"></span><span>Total <b id="totalTime"></b></span></div>`;
   tick();
 }
 function tick() {
@@ -900,6 +965,7 @@ function render() {
       );
     overview(start);
     $("#weekPlanner").innerHTML = weeklyBoard(start);
+    weekShelf(start);
     setupCourses();
     $(".weeklist").scrollTop = weekScroll;
     if (quickActive) $("#quickTitle").focus({ preventScroll: true });
@@ -1178,7 +1244,27 @@ function taskRow(t, compact = false) {
   const timed = t.block
     ? pretty(t.block.day) + " · " + t.block.start + "–" + t.block.end
     : "";
-  return `<div class="taskRow ${compact ? "compact" : ""} ${hue(t.course)} ${t.done ? "finished" : ""}"><button class="check" type="button" data-act="toggle" data-id="${t.id}" aria-label="${t.done ? "Reopen" : "Complete"} ${esc(t.title)}" ${t.submitted ? "disabled" : ""}>${t.done ? icon("check") : ""}</button><button type="button" data-act="task" data-id="${t.id}" class="taskMeta"><b>${esc(t.title)}</b><span><em>${esc(t.course)}</em><small class="${late || d === today ? "hot" : ""}">${timed}${!t.due && t.source === "Canvas" ? "No deadline" : ""}${timed && label ? " · " : ""}${late ? "Overdue · " : label ? "Due " : ""}${label}</small>${t.submissionStatus ? `<small class="rank ${t.submissionStatus === "Missing" ? "urgent" : ""}">${esc(t.submissionStatus)}</small>` : ""}${t.estimatedHours ? `<small>${esc(t.estimatedHours)}h est.</small>` : ""}${t.priority && t.priority !== "Normal" ? `<small class="rank ${t.priority === "High" ? "urgent" : ""}">${esc(t.priority)}</small>` : ""}</span></button><small data-spent="${t.id}"></small>${t.done ? "" : button("focusRow", running ? "pause" : "play", "", "focusRow", t.id, (running ? "Pause " : "Time ") + t.title)}</div>`;
+  return `<div class="taskRow ${compact ? "compact" : ""} ${hue(t.course)} ${t.done ? "finished" : ""}"><button class="check" type="button" data-act="toggle" data-id="${t.id}" aria-label="${t.done ? "Reopen" : "Complete"} ${esc(t.title)}" ${t.submitted ? "disabled" : ""}>${t.done ? icon("check") : ""}</button><button type="button" data-act="task" data-id="${t.id}" class="taskMeta"><b>${esc(t.title)}</b><span><em>${esc(t.course)}</em><small class="${late || d === today ? "hot" : ""}">${timed}${!t.due && t.source === "Canvas" ? "No deadline" : ""}${timed && label ? " · " : ""}${late ? "Overdue · " : label ? "Due " : ""}${label}</small>${t.submissionStatus ? `<small class="rank ${t.submissionStatus === "Missing" ? "urgent" : ""}">${esc(t.submissionStatus)}</small>` : ""}${t.estimatedHours ? `<small>${esc(t.estimatedHours)}h est.</small>` : ""}${t.priority && t.priority !== "Normal" ? `<small class="rank ${t.priority === "High" ? "urgent" : ""}">${esc(t.priority)}</small>` : ""}</span></button><small data-spent="${t.id}"></small>${
+    t.done
+      ? ""
+      : withinWeek(t, monday(selected)) || s.focus.active?.task === t.id
+        ? button(
+            "focusRow",
+            running ? "pause" : "play",
+            "",
+            "focusRow",
+            t.id,
+            (running ? "Pause " : "Time ") + t.title,
+          )
+        : button(
+            "pickWeek",
+            "plus",
+            "",
+            "focusRow",
+            t.id,
+            "Add " + t.title + " to " + spanText(monday(selected)),
+          )
+  }</div>`;
 }
 function taskPage() {
   return `<div class="card pane"><div class="row between wrap"><div class="switch">${["Open", "Today", "Next 7 days", "Done"].map((f) => button("filter", "", f, f === filter ? "on" : "", f)).join("")}</div><input id="search" type="search" placeholder="Find a task or course" value="${esc(search)}" aria-label="Find task"></div><div id="results">${results()}</div></div>`;
@@ -1218,15 +1304,23 @@ function taskForm(t, day = selected, time = "09:00") {
     same = t && active?.task === t.id,
     running = same && active.since != null;
   const clockControl =
-    t && !t.done
+    t && !t.done && !same && !withinWeek(t, monday(selected))
       ? button(
-          "focusRow",
-          running ? "pause" : "play",
-          running ? "Pause timer" : same ? "Resume timer" : "Start timer",
+          "pickWeek",
+          "plus",
+          "Add to " + spanText(monday(selected)),
           "soft",
           t.id,
         )
-      : "";
+      : t && !t.done
+        ? button(
+            "focusRow",
+            running ? "pause" : "play",
+            running ? "Pause timer" : same ? "Resume timer" : "Start timer",
+            "soft",
+            t.id,
+          )
+        : "";
   if (t && t.source !== "local") {
     modal(
       t.title,
@@ -1719,8 +1813,8 @@ async function act(b) {
   if (a === "buildWeek") {
     const w = monday(selected);
     if (!weekTasks(w).some((t) => !t.done) && !s.weekPlans[w]) {
-      $("#quickTitle").focus();
-      return toast("Add a goal for this week, then generate your plan.");
+      $("#weekShelf").scrollIntoView({ block: "nearest" });
+      return toast("Pick a suggestion or add a task for this week first.");
     }
     return makeWeek(w);
   }
@@ -1811,6 +1905,39 @@ async function act(b) {
     return taskForm(null, day, time);
   }
   if (a === "focusPicker") return focusPicker();
+  if ((a === "pickWeek" || a === "focusRow") && b.closest("dialog") && t) {
+    const form = b.closest("#taskForm") || dialog.querySelector("#localEffort");
+    if (form) {
+      const fields = Object.fromEntries(new FormData(form));
+      const changed =
+        form.id === "taskForm" &&
+        (fields.title !== t.title ||
+          fields.course !== t.course ||
+          (fields.day || "") !== (t.block?.day || "") ||
+          fields.start !== t.block?.start ||
+          fields.end !== t.block?.end ||
+          fields.due !== (t.due ? local(t.due) : ""));
+      if (
+        changed ||
+        readEffort(fields).estimatedHours !== (t.estimatedHours ?? null) ||
+        fields.priority !== (t.priority || "Normal")
+      )
+        return toast("Save your changes first.");
+    }
+  }
+  if (a === "pickWeek" || a === "unpickWeek") {
+    const week = monday(selected),
+      adding = a === "pickWeek";
+    if (!t) return toast("This task is no longer available.");
+    await api("week-choice", { task: id, week, selected: adding });
+    if (b.closest("dialog") && dialog.open) dialog.close();
+    await refresh();
+    return toast(
+      adding
+        ? "Added to " + spanText(week)
+        : "Removed from this week. The task is still in Tasks.",
+    );
+  }
   if (a === "history") return studyHistory();
   if (a === "editTime") return editTime(id);
   if (a === "deleteTime") {
@@ -1820,30 +1947,16 @@ async function act(b) {
     }
     return;
   }
-  if (a === "start") return changeTimer("start", { task: chosen });
+  if (a === "start")
+    return changeTimer("start", { task: chosen, week: monday(selected) });
   if (["pause", "resume", "finish"].includes(a)) {
     await changeTimer(a);
     if (a === "finish") toast("Time saved in History");
     return;
   }
   if (a === "focusRow") {
-    if (b.closest("#taskForm")) {
-      const form = b.form,
-        fields = Object.fromEntries(new FormData(form));
-      if (
-        fields.title !== t.title ||
-        fields.course !== t.course ||
-        readEffort(fields).estimatedHours !== (t.estimatedHours ?? null) ||
-        fields.priority !== (t.priority || "Normal") ||
-        (fields.day || "") !== (t.block?.day || "") ||
-        fields.start !== t.block?.start ||
-        fields.end !== t.block?.end ||
-        fields.due !== (t.due ? local(t.due) : "")
-      ) {
-        toast("Save your changes before starting or pausing the timer.");
-        return;
-      }
-    }
+    if (s.focus.active?.task !== id && (!t || !withinWeek(t, monday(selected))))
+      return toast("Add the task to this week first.");
     const current = s.focus.active;
     if (
       current &&
@@ -1857,7 +1970,7 @@ async function act(b) {
     if (current) {
       await changeTimer("finish");
     }
-    await changeTimer("start", { task: id });
+    await changeTimer("start", { task: id, week: monday(selected) });
     toast("Timing " + t.title);
     return;
   }
@@ -2059,6 +2172,12 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", async (e) => {
   const el = e.target;
   try {
+    if (el.id === "focusTask") {
+      chosen = el.value;
+      el.title = el.selectedOptions[0].textContent;
+      tick();
+      return;
+    }
     if (el.id === "planDate") {
       if (!el.value || !el.validity.valid) return;
       selected = el.value;
@@ -2165,7 +2284,7 @@ document.addEventListener("submit", async (e) => {
       });
       return studyHistory();
     }
-    if (f.id === "quick") {
+    if (f.id === "quick" || f.id === "weekAdd") {
       if (!fields.title.trim())
         throw Error("Enter a goal to add to this week.");
       await api("tasks", {
@@ -2173,11 +2292,11 @@ document.addEventListener("submit", async (e) => {
         week: f.dataset.week,
         course: "Weekly goal",
       });
-      $("#quickTitle").value = "";
+      f.elements.title.value = "";
       plan = null;
       await refresh();
-      $("#quickTitle").focus({ preventScroll: true });
-      return toast("Added to your week. Press ▶ beside it to start timing.");
+      $("#" + f.id + " input").focus({ preventScroll: true });
+      return toast("Added to your week and Focus timer.");
     }
     if (f.id === "feedForm") {
       await api("feed", { url: fields.url });
