@@ -1125,8 +1125,9 @@ h2.row svg {
   flex: none;
 }
 .historyBtn {
-  background: #ffffffd9;
-  box-shadow: 0 1px 7px #2742810a;
+  background: #082735de;
+  color: #fff;
+  border: 1px solid #ffffff59;
 }
 .focusRow svg,
 .historyBtn svg {
@@ -1170,6 +1171,10 @@ h2.row svg {
 }
 #timer {
   isolation: isolate;
+  background: #062839;
+  color: white;
+  border-color: transparent;
+  container-type: inline-size;
   position: relative;
   overflow: hidden;
   display: flex;
@@ -1179,14 +1184,43 @@ h2.row svg {
   width: 100%;
   min-height: 249px;
 }
+#timer h2.row svg {
+  color: #a0f8de;
+}
 .scene {
   position: absolute;
   z-index: -1;
   inset: 0;
+}
+.scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   background:
-    linear-gradient(to right, #fff 12%, #ffffffce 43%, #fff0 82%),
-    linear-gradient(to top, white 4%, #ffffffbd 20%, transparent 50%),
-    url("/ridge.svg") right center/auto 118% no-repeat;
+    linear-gradient(to right, #041d30de, #052437ac 32%, transparent 65%),
+    linear-gradient(to top, #041d30fa, #042337dc 16%, transparent 50%);
+}
+.scene::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  /* Keep the summit just below the History button on short cards. */
+  min-height: 345px;
+  background: url("/ridge.svg") 91% top / cover no-repeat;
+}
+@container (max-width: 475px) {
+  .scene::after {
+    background:
+      linear-gradient(to right, #041d30cc, #052437ab 57%, transparent 84%),
+      linear-gradient(to top, #041d30fa, #042337cb 16%, transparent 54%);
+  }
+  .scene::before {
+    background-position: 86% top;
+  }
+  #timer .status {
+    max-width: 70%;
+    text-wrap: balance;
+  }
 }
 .watch {
   display: grid;
@@ -1197,14 +1231,29 @@ h2.row svg {
   font-size: clamp(43px, 3.8vw, 57px);
   letter-spacing: -2px;
   font-weight: 670;
-  color: #183b7d;
+  color: white;
+  text-shadow: 0 2px 9px #001d3070;
   line-height: 1.18;
 }
 .running #digits {
-  color: #174fd5;
+  color: #a8ffe1;
 }
-.status {
-  color: #415777;
+#timer .status,
+#timer .focusFooter {
+  color: #f0faff;
+  text-shadow: 0 1px 4px #02172b;
+}
+#timer .focusActions {
+  color: #172e49;
+}
+#timer .focusActions select:disabled {
+  background: #f7fafc;
+  opacity: 1;
+  -webkit-text-fill-color: #284461;
+}
+#timer :focus-visible {
+  outline: 3px solid #a1ffe3;
+  outline-offset: 2px;
 }
 .focusActions,
 .focusFooter,
@@ -1229,7 +1278,7 @@ h2.row svg {
 }
 .focusFooter b {
   font-weight: 650;
-  color: #173873;
+  color: #fff;
 }
 .logRow {
   padding: 14px 0;
