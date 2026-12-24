@@ -214,6 +214,19 @@ def export(state):
                 m["room"],
             )
     for t in state["tasks"].values():
+        if not t["done"] and t.get("block"):
+            block = t["block"]
+            local_day = block["day"]
+            add(
+                t["id"] + "-plan",
+                t["course"] + " · " + t["title"],
+                datetime.fromisoformat(local_day + "T" + block["start"]).replace(
+                    tzinfo=zone
+                ),
+                datetime.fromisoformat(local_day + "T" + block["end"]).replace(
+                    tzinfo=zone
+                ),
+            )
         if not t["done"] and t["due"]:
             add(
                 t["id"],
