@@ -71,6 +71,12 @@ Feed events become dated checklist entries using DTSTART. All-day items use 23:5
 - Set `CANVAS_CLIENT_ID` and `CANVAS_CLIENT_SECRET` locally. Restart and choose **Settings → Connect Quercus / Canvas**.
 - API mode takes precedence over a feed. It fetches active student courses and their visible published assignments with pagination and submission information. Marking an item complete in Northweek only changes the local record. The app never uploads work or edits Canvas. Disconnect removes the cached remote checklist and resumes any configured feed.
 
+### Check a sync
+
+In **Settings → Quercus / Canvas**, check the last successful sync, course count, assignment count and open items. Use **Sync now** after a change. Active courses appear in **Your courses** even if the instructor has not published an assignment. Dated work appears in the week of its deadline. Undated open assignments appear in the current week and carry over at the next successful sync. Check **Tasks** for other weeks.
+
+Open a synced task to see the submission state reported by Canvas. Missing data shows as **Unknown**. Use **Save estimate & priority** to customize local planning, then generate a study plan. Local estimates and check marks survive refreshes while the item remains in the same account. They never submit work to school. Check **Tasks → Done** for completed records.
+
 ## How alerts work
 
 The first successful sync establishes a baseline. After that, newly visible items and changed deadlines generate alerts. Every open dated item also triggers a reminder inside the final 72 hours, including on first import or recovery if still due. Each task, alert type and due timestamp is deduplicated locally. Check **Tasks → Today** for work due today. Earlier deadlines remain in Open until completed or removed by the source.
@@ -113,6 +119,8 @@ Read [SECURITY.md](SECURITY.md) before distributing changes. This repository is 
 .venv/bin/python -m pip install -r requirements-dev.txt
 .venv/bin/python -m unittest discover -s tests -v
 ```
+
+The public planner supports OAuth and feeds. [Canvas requires OAuth for multi-user API clients](https://developerdocs.instructure.com/services/canvas/oauth2/file.oauth). Never solicit personal tokens from students. A separate developer-only test path is off by default and restricted to the developer’s own account on the official Quercus host. See [developer testing boundaries](SECURITY.md#quercus-developer-testing).
 
 Tests use a synthetic PDF, a temporary database and mock integrations. No live accounts are required. Keep test fixtures anonymous. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
