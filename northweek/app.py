@@ -19,6 +19,7 @@ from . import planner
 from .store import ROOT, db, milliseconds, reconcile, reminders, stop_interval
 from .timetable import Model, T, Term, export, parse_csv, parse_pdf
 
+DEFAULT_LIMITS = dict(start="08:00", end="22:00", daily=[120] * 7)
 sync_lock = threading.Lock()
 mail_lock = threading.Lock()
 wake = threading.Event()
@@ -173,6 +174,9 @@ def state():
         return dict(
             **public,
             courses=course_options(s),
+            weekPlans=s.get("weekPlans", {}),
+            weekLimits=s.get("weekLimits", DEFAULT_LIMITS),
+            termDates=s.get("termDates", []),
             gmail=s["auth"].get("gmail", {}).get("email"),
             canvas="canvas" in s["auth"],
             feed=bool(conn.FEED or s.get("calendarUrl")),
@@ -213,7 +217,17 @@ def template():
 @app.post("/api/term")
 def term(data: Term):
     with db() as s:
+        # Keep only the previous dates for historical week numbers. The active
+        # timetable remains the sole source of recurring classes.
+        periods = s.setdefault("termDates", [])
+        if s["term"]:
+            periods.append({k: s["term"][k] for k in ("start", "end", "name")})
         s["term"] = data.model_dump(mode="json")
+        periods[:] = [
+            d
+            for d in periods
+            if d["end"] < s["term"]["start"] or d["start"] > s["term"]["end"]
+        ]
         codes = {m.code.casefold() for m in data.meetings}
         s["hiddenCourses"] = [key for key in s.get("hiddenCourses", []) if key in codes]
     return True
@@ -636,6 +650,88 @@ def disconnect(provider: Provider):
             clear_remote(s)
     wake.set()
     return True
+
+
+class TermDates(Model):
+    name: str = Field(min_length=1, max_length=60)
+    start: date
+    end: date
+    previous: date | None = None
+
+
+@app.post("/api/term-dates")
+def set_term_dates(data: TermDates):
+    if (
+        not 1971 <= data.start.year <= 2099
+        or not 0 <= (data.end - data.start).days <= 366
+    ):
+        raise HTTPException(422, "Choose a term of at most one year.")
+    with db() as s:
+        periods = s.setdefault("termDates", [])
+        dates = data.model_dump(mode="json", exclude={"previous"})
+        if data.previous:
+            periods[:] = [t for t in periods if t["start"] != data.previous.isoformat()]
+        for t in [s["term"], *periods]:
+            if t and not (t["end"] < dates["start"] or t["start"] > dates["end"]):
+                raise HTTPException(
+                    409, "These dates overlap another term. Edit that term instead."
+                )
+        periods.append(dates)
+    return True
+
+
+class Limits(Model):
+    start: str = Field(pattern=T)
+    end: str = Field(pattern=T)
+    daily: list[int] = Field(min_length=7, max_length=7)
+
+
+class WeekRequest(Model):
+    week: date
+    limits: Limits | None = None
+    clear: bool = False
+
+
+@app.post("/api/week-plan")
+def make_week(data: WeekRequest):
+    start = planner.monday(data.week)
+    if not 1970 <= start.year <= 2099:
+        raise HTTPException(422, "Choose a week between 1971 and 2099.")
+    with db() as s:
+        current = datetime.fromtimestamp(now(), ZoneInfo(s["zone"]))
+        if start < planner.monday(current.date()):
+            raise HTTPException(409, "Past plans are read-only.")
+        plans = s.setdefault("weekPlans", {})
+        key = start.isoformat()
+        if data.clear:
+            if key in plans:
+                stamp = current.isoformat(timespec="minutes")[:16]
+                keep = [
+                    b
+                    for b in plans[key]["slots"]
+                    if b["day"] + "T" + b["start"] <= stamp
+                ]
+                if keep:
+                    plans[key].update(slots=keep, missing=[])
+                else:
+                    del plans[key]
+            return True
+        if data.limits:
+            limits = data.limits.model_dump()
+            if limits["start"] >= limits["end"] or any(
+                n < 0 or n > 720 for n in limits["daily"]
+            ):
+                raise HTTPException(
+                    422,
+                    "Choose a start before the end and up to 12 study hours per day.",
+                )
+            s["weekLimits"] = limits
+        else:
+            limits = plans.get(key, {}).get("limits") or s.get(
+                "weekLimits", DEFAULT_LIMITS
+            )
+        plans[key] = planner.weekly_plan(s, start, limits, current)
+        return plans[key]
 
 
 class Plan(Model):
