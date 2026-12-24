@@ -1246,7 +1246,7 @@ h2.row svg {
 #timer .focusActions {
   color: #172e49;
 }
-#timer .focusActions select:disabled {
+#focusTask:disabled {
   background: #f7fafc;
   opacity: 1;
   -webkit-text-fill-color: #284461;
@@ -1265,9 +1265,93 @@ h2.row svg {
 .focusActions > * {
   min-width: 0;
 }
-.focusActions select {
+#focusTask {
   flex: 1;
+  padding: 0 12px;
+  background: white;
+  border: 1px solid #dce0ec;
+  justify-content: flex-start;
+  font-weight: 500;
+  font-size: 14px;
+}
+#focusTask span {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+#focusTask svg,
+.focusQuery svg {
+  color: #476184;
+}
+#focusTask svg:last-child {
+  transform: rotate(90deg);
+  width: 16px;
+}
+.focusQuery {
+  position: relative;
+}
+.focusQuery svg {
+  position: absolute;
+  top: 13px;
+  left: 13px;
+  pointer-events: none;
+}
+#focusQuery {
+  height: 44px;
+  padding-left: 39px;
+  font-size: 16px;
+}
+.focusFilters {
+  margin: 14px 0 8px;
+}
+.focusFilters .switch {
+  background: #eef2fb;
+}
+.focusFilters .on {
+  color: var(--purple);
+}
+#focusMatches {
+  height: min(328px, 42dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  margin: 0 -5px;
+}
+#focusMatches button {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-content: space-between;
+  padding: 12px;
+  line-height: 1.4;
+  font-size: 14px;
+}
+#focusMatches button:hover {
+  background: #f7f9ff;
+}
+#focusMatches button[aria-pressed="true"] {
+  background: #ebf1ff;
+  color: var(--purple);
+}
+#focusChooser small {
+  display: block;
+  font-size: 12px;
+  font-weight: 470;
+  color: #566680;
+}
+#focusMatches small {
+  margin-top: 3px;
+}
+.noFocusMatch {
+  text-align: center;
+  margin: 28px 0;
+}
+.focusHint {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  line-height: 1.5;
 }
 .focusActions .primary {
   min-width: 25%;
@@ -1482,7 +1566,7 @@ dialog pre {
   .focusActions {
     flex-wrap: wrap;
   }
-  .focusActions select:disabled {
+  #focusTask:disabled {
     flex-basis: 100%;
   }
   .layout:not(.dashboard) #timer {
