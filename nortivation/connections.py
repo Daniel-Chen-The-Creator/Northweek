@@ -328,14 +328,31 @@ def canvas_rows(client, key, courses=None):
         client,
         "courses",
         key,
-        dict(enrollment_state="active", enrollment_type="student"),
+        {
+            "enrollment_state": "active",
+            "enrollment_type": "student",
+            "include[]": "term",
+        },
     ):
         cid = int(c["id"])
         code = (c.get("course_code") or c.get("name") or str(cid)).strip()[:60] or str(
             cid
         )
         if courses is not None:
-            courses.append(dict(id=cid, code=code))
+            # Active enrolment can outlive a teaching term. Keep the two sets of
+            # dates separate, and continue to sync assignments for every course.
+            term = c.get("term") or {}
+            courses.append(
+                dict(
+                    id=cid,
+                    code=code,
+                    start=c.get("start_at"),
+                    end=c.get("end_at"),
+                    termStart=term.get("start_at"),
+                    termEnd=term.get("end_at"),
+                    termName=(term.get("name") or "")[:100],
+                )
+            )
         for a in pages(
             client, f"courses/{cid}/assignments", key, {"include[]": "submission"}
         ):
