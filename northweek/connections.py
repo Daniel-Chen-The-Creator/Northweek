@@ -2,8 +2,11 @@
 
 import base64
 import hashlib
+import json
 import os
+import re
 import secrets
+import subprocess
 import sys
 import time
 import uuid
@@ -61,17 +64,36 @@ def enabled(provider):
     return all(config(provider).values())
 
 
-def authorize(provider, state):
+def google_redirect(purpose, s=None):
+    if s is None:
+        with db() as data:
+            return google_redirect(purpose, data)
+    if not os.getenv("GOOGLE_CLIENT_ID") and s.get("googleDesktop"):
+        return ORIGIN + "/"
+    return ORIGIN + "/callback/" + purpose
+
+
+def challenge(verifier):
+    return (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .decode()
+        .rstrip("=")
+    )
+
+
+def authorize(provider, state, verifier=None, redirect=None):
     params = dict(
         response_type="code",
         client_id=config(provider)["client_id"],
-        redirect_uri=f"{ORIGIN}/callback/{provider}",
+        redirect_uri=redirect or f"{ORIGIN}/callback/{provider}",
         state=state,
     )
     if provider == "gmail":
         url = "https://accounts.google.com/o/oauth2/v2/auth"
         params.update(
             scope="openid email https://www.googleapis.com/auth/gmail.send",
+            code_challenge_method="S256",
+            code_challenge=challenge(verifier),
             access_type="offline",
             prompt="consent",
         )
@@ -97,6 +119,11 @@ def exchange(provider, **fields):
         if not token["refresh"]:
             raise ValueError("No offline access")
         if provider == "gmail" and "code" in fields:
+            if (
+                "https://www.googleapis.com/auth/gmail.send"
+                not in obj.get("scope", "").split()
+            ):
+                raise ValueError("Send access missing")
             me = (
                 client.get(
                     "https://openidconnect.googleapis.com/v1/userinfo",
@@ -105,7 +132,7 @@ def exchange(provider, **fields):
                 .raise_for_status()
                 .json()
             )
-            if not me.get("email_verified"):
+            if me.get("email_verified") is not True or not me.get("email"):
                 raise ValueError("Email not verified")
             token["email"] = me["email"]
         if provider == "canvas" and "code" in fields:
@@ -373,12 +400,93 @@ def pull(source, zone, feed):
         return list(calendar_rows(bytes(data), zone))
 
 
-def mail(rows, zone):
+# Run a fixed Mail adapter only after an explicit local opt-in. Data is JSON on
+# stdin, never executable source or command-line arguments. No mailbox access.
+APPLE_MAIL = r"""
+ObjC.import("Foundation");
+function run() {
+  var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+  var payload = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)));
+  var mail = Application("com.apple.mail");
+  var addresses = [];
+  mail.accounts().forEach(function(account) {
+    if (!account.enabled()) return;
+    var primary = account.emailAddresses()[0];
+    if (primary && addresses.indexOf(primary) < 0) addresses.push(primary);
+  });
+  if (payload.list === true) return JSON.stringify(addresses);
+  if (addresses.indexOf(payload.address) < 0) throw Error("Account unavailable");
+  var note = mail.OutgoingMessage({
+    subject: payload.subject, content: payload.body, visible: false,
+    sender: payload.address
+  });
+  mail.outgoingMessages.push(note);
+  note.toRecipients.push(mail.ToRecipient({address: payload.address}));
+  if (note.send() === false) throw Error("Mail did not accept this message");
+  return "queued";
+}
+"""
+
+
+def apple_available():
+    return sys.platform == "darwin" and os.path.isfile("/usr/bin/osascript")
+
+
+def run_mail_script(data):
+    if not apple_available():
+        raise RuntimeError("Apple Mail unavailable")
+    result = subprocess.run(
+        ["/usr/bin/osascript", "-l", "JavaScript", "-e", APPLE_MAIL],
+        input=json.dumps(data),
+        encoding="utf-8",
+        capture_output=True,
+        check=True,
+        timeout=45,
+        env={"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"},
+    )
+    return result.stdout.strip()
+
+
+def single_address(address):
+    return (
+        isinstance(address, str)
+        and len(address) <= 254
+        and bool(re.fullmatch(r"[\w.+%-]+@[\w.-]+\.[a-zA-Z]{2,}", address, re.ASCII))
+    )
+
+
+def mail_accounts():
+    addresses = json.loads(run_mail_script({"list": True}))
+    if not isinstance(addresses, list):
+        raise ValueError("Unexpected account list")
+    return [address for address in addresses if single_address(address)]
+
+
+def mail(rows, zone, apple=None):
+    subject = (
+        f"Northweek · {len(rows)} study alert(s)"
+        if rows
+        else "Northweek · Test reminder"
+    )
+    body = (
+        digest(rows, zone)
+        if rows
+        else "Your study reminders will arrive here. Keep Northweek running to receive them."
+    )
+    if apple is not None:
+        address = apple["email"]
+        if (
+            not single_address(address)
+            or run_mail_script(dict(address=address, subject=subject, body=body))
+            != "queued"
+        ):
+            raise ValueError("Check Apple Mail")
+        return
     gmail = token("gmail")
     msg = EmailMessage()
     msg["From"] = msg["To"] = gmail["email"]
-    msg["Subject"] = f"Northweek · {len(rows)} study alert(s)"
-    msg.set_content(digest(rows, zone))
+    msg["Subject"] = subject
+    msg.set_content(body)
     httpx.post(
         "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
         json={"raw": base64.urlsafe_b64encode(msg.as_bytes()).decode()},
@@ -403,11 +511,7 @@ def begin_login(provider, state, s):
         state=state,
         nonce=nonce,
         code_challenge_method="S256",
-        code_challenge=base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode()).digest()
-        )
-        .decode()
-        .rstrip("="),
+        code_challenge=challenge(verifier),
     )
     if provider == "chatgpt":
         url = ISSUER + "/api/accounts/authorize"
@@ -425,7 +529,7 @@ def begin_login(provider, state, s):
         url = "https://accounts.google.com/o/oauth2/v2/auth"
         params.update(
             client_id=config("gmail", s)["client_id"],
-            redirect_uri=ORIGIN + "/callback/google",
+            redirect_uri=google_redirect("google", s),
             scope="openid email",
             prompt="select_account",
         )

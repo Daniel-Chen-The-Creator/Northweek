@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from email import message_from_bytes
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 from fastapi.testclient import TestClient
@@ -264,6 +265,201 @@ class API(unittest.TestCase):
         self.client.post("/api/disconnect/gmail")
         self.assertIsNone(self.client.get("/api/state").json()["gmail"])
 
+    def test_desktop_client_routes_back_to_signin_then_gmail(self):
+        with patch.dict(
+            c.os.environ, {"GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": ""}
+        ):
+            bad = self.client.post(
+                "/api/google-client", json={"client_secret": "private-invalid"}
+            )
+            self.assertEqual(bad.status_code, 422)
+            self.assertNotIn("private-invalid", bad.text)
+            self.client.post(
+                "/api/google-client",
+                json={
+                    "client_id": "test.apps.googleusercontent.com",
+                    "client_secret": "private-test-only",
+                    "desktop": True,
+                },
+            ).raise_for_status()
+            self.assertTrue(self.snapshot()["localGoogle"])
+            self.assertNotIn("private-test-only", str(self.snapshot()))
+            login_url = self.client.post("/api/login/google").json()["url"]
+            identity = parse_qs(urlparse(login_url).query)
+            self.assertEqual(identity["redirect_uri"], [c.ORIGIN + "/"])
+            self.assertNotIn("gmail", identity["scope"][0])
+            self.assertNotIn("private-test-only", login_url)
+            with patch.object(c, "finish_login") as login:
+                self.client.get(
+                    "/",
+                    params={"state": identity["state"][0], "code": "abc"},
+                    follow_redirects=False,
+                )
+                login.assert_called_once()
+                self.assertEqual(login.call_args.args[0], "google")
+            url = self.client.post("/api/connect/gmail").json()["url"]
+            q = parse_qs(urlparse(url).query)
+            self.assertIn("gmail.send", q["scope"][0])
+            self.assertNotIn("readonly", q["scope"][0])
+            self.assertEqual(q["redirect_uri"], [c.ORIGIN + "/"])
+            self.assertEqual(q["code_challenge_method"], ["S256"])
+            self.assertNotIn("private-test-only", url)
+            params = {"state": q["state"][0], "code": "local-test"}
+            with patch.object(
+                c,
+                "exchange",
+                return_value=dict(email="me@example.org", refresh="private-refresh"),
+            ) as exchange:
+                self.client.get(
+                    "/", params={**params, "state": "bad"}, follow_redirects=False
+                )
+                exchange.assert_not_called()
+                res = self.client.get("/", params=params, follow_redirects=False)
+                self.assertEqual(res.headers["location"], "/#connected")
+                self.client.get("/", params=params, follow_redirects=False)
+                exchange.assert_called_once()
+                args = exchange.call_args.kwargs
+                self.assertEqual(
+                    c.challenge(args["code_verifier"]), q["code_challenge"][0]
+                )
+                self.assertEqual(args["redirect_uri"], q["redirect_uri"][0])
+            self.assertIsNone(self.snapshot()["identity"])
+            self.assertEqual(self.snapshot()["gmail"], "me@example.org")
+            self.assertEqual(
+                self.client.post("/api/google-client/remove").status_code, 409
+            )
+            self.client.post("/api/disconnect/gmail").raise_for_status()
+            self.client.post("/api/google-client/remove").raise_for_status()
+            self.assertFalse(self.snapshot()["canGmail"])
+
+    def test_web_google_cancel_or_remove_cancels_pending_grants(self):
+        with (
+            patch.dict(
+                c.os.environ, {"GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": ""}
+            ),
+            patch.object(c, "exchange") as exchange,
+        ):
+            self.client.post(
+                "/api/google-client",
+                json=dict(
+                    client_id="test.apps.googleusercontent.com",
+                    client_secret="synthetic",
+                ),
+            ).raise_for_status()
+            for remove in [False, True]:
+                url = self.client.post("/api/connect/gmail").json()["url"]
+                q = parse_qs(urlparse(url).query)
+                self.assertEqual(q["redirect_uri"], [c.ORIGIN + "/callback/gmail"])
+                state = q["state"][0]
+                if remove:
+                    self.client.post("/api/google-client/remove").raise_for_status()
+                else:
+                    self.client.get(
+                        "/callback/gmail",
+                        params={"state": state, "error": "access_denied"},
+                        follow_redirects=False,
+                    )
+                self.client.get(
+                    "/callback/gmail",
+                    params={"state": state, "code": "fake"},
+                    follow_redirects=False,
+                )
+            exchange.assert_not_called()
+            self.assertIsNone(self.snapshot()["gmail"])
+
+    def test_reject_partial_gmail_permission(self):
+        with patch.object(c.httpx, "Client") as mock:
+            client = mock.return_value.__enter__.return_value
+            client.post.return_value.raise_for_status.return_value.json.return_value = {
+                "access_token": "mock",
+                "refresh_token": "fake",
+                "scope": "openid email",
+            }
+            with self.assertRaisesRegex(ValueError, "Send access missing"):
+                c.exchange("gmail", code="test")
+            client.get.assert_not_called()
+
+    def test_mac_mail_explicit_self_only(self):
+        with (
+            patch.object(c, "apple_available", return_value=True),
+            patch.object(c, "run_mail_script") as script,
+        ):
+            script.return_value = '["me@example.org","invalid,other@example.org","bad"]'
+            self.assertTrue(self.snapshot()["canApple"])
+            script.assert_not_called()
+            self.assertEqual(self.client.post("/api/mail/test").status_code, 409)
+            self.assertEqual(
+                self.client.post("/api/mail/accounts").json(), ["me@example.org"]
+            )
+            self.assertEqual(
+                self.client.post(
+                    "/api/mail/apple", json={"address": "someone@example.org"}
+                ).status_code,
+                409,
+            )
+            self.assertIsNone(self.snapshot()["appleMail"])
+            self.client.post(
+                "/api/mail/apple", json={"address": "me@example.org"}
+            ).raise_for_status()
+            self.assertEqual(self.snapshot()["appleMail"], "me@example.org")
+            self.assertIsNone(self.snapshot()["identity"])
+            self.assertIsNone(self.snapshot()["gmail"])
+            self.assertEqual(self.client.post("/api/connect/gmail").status_code, 409)
+            with store.db() as s:
+                store.reconcile(s, [task(1, server.now() + 500)], "test", server.now())
+                self.assertEqual(len(s["pending"]), 1)
+            script.return_value = "queued"
+            self.client.post(
+                "/api/mail/test", json={"address": "other@example.org"}
+            ).raise_for_status()
+            msg = script.call_args.args[0]
+            self.assertEqual(msg["address"], "me@example.org")
+            self.assertNotIn("Sensitive title", msg["body"])
+            with store.db() as s:
+                self.assertEqual(len(s["pending"]), 1)
+            script.side_effect = RuntimeError("private-only")
+            server.send_pending()
+            self.assertNotIn("private-only", str(self.snapshot()))
+            self.assertTrue(self.snapshot()["mailError"])
+            script.side_effect = None
+            server.send_pending()
+            self.assertIn("Sensitive title", script.call_args.args[0]["body"])
+            with store.db() as s:
+                self.assertFalse(s["pending"])
+            self.client.post("/api/disconnect/apple").raise_for_status()
+            self.assertIsNone(self.snapshot()["appleMail"])
+            self.assertTrue(self.snapshot()["tasks"])
+            self.assertEqual(self.client.post("/api/mail/test").status_code, 409)
+
+    def test_mail_unavailable_or_denied(self):
+        with patch.object(c, "apple_available", return_value=False):
+            self.assertFalse(self.snapshot()["canApple"])
+            self.assertEqual(self.client.post("/api/mail/accounts").status_code, 404)
+        with (
+            patch.object(c, "apple_available", return_value=True),
+            patch.object(c, "mail_accounts", side_effect=RuntimeError("private")),
+        ):
+            result = self.client.post("/api/mail/accounts")
+            self.assertEqual(result.status_code, 409)
+            self.assertNotIn("private", result.text)
+
+    def test_mail_content_stays_out_of_command(self):
+        with (
+            patch.object(c, "apple_available", return_value=True),
+            patch.object(c.subprocess, "run") as run,
+        ):
+            run.return_value.stdout = "queued\n"
+            c.mail([], "America/Toronto", {"email": "me@example.org"})
+            self.assertNotIn("me@example.org", str(run.call_args.args))
+            self.assertIn("me@example.org", run.call_args.kwargs["input"])
+            with self.assertRaises(ValueError):
+                c.mail(
+                    [],
+                    "America/Toronto",
+                    {"email": "me@example.org\nCc: bad@example.org"},
+                )
+            run.assert_called_once()
+
     def test_local_guard(self):
         for headers in [
             {"host": "example.org"},
@@ -347,7 +543,6 @@ class API(unittest.TestCase):
         )
 
     def test_identity_flow(self):
-        from urllib.parse import parse_qs, urlparse
 
         def login():
             url = self.client.post("/api/login/chatgpt").json()["url"]

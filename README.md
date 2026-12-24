@@ -84,24 +84,40 @@ The first successful sync establishes a baseline. After that, newly visible item
 Northweek polls every 60 seconds by default after a sync completes. Set `SYNC_SECONDS` higher to match school policy. Failed syncs retain the previous data and back off. The page refreshes every 15 seconds. A local polling app cannot guarantee delivery at the exact publication instant. Feeds may be cached. Keep native school notifications enabled for urgent updates. Check LMS deadlines directly.
 
 - The bell stores the latest 150 alerts. Desktop notifications require permission and an open page. A supported browser may group or delay them.
-- Optional Gmail works while the server is awake even with the tab closed. Pending mail is batched and retried for up to a day while still relevant. An interrupted delivery can cause a duplicate. Reconnecting Gmail starts a fresh queue.
+- Optional email through Apple Mail or Gmail works while the server is awake even with the tab closed. Pending mail is batched and retried for up to a day while still relevant. An interrupted delivery can cause a duplicate. Reconnecting email starts a fresh queue.
 - Sleep, shutdown, network failure and expired grants can delay alerts. The scheduler checks for still-upcoming deadlines on restart. It cannot recover all missed publications.
 - Optional macOS login startup is available after a successful interactive run. Put the project in a stable path such as `~/Projects/Northweek`. Stop the foreground server, then run `python3 mac_background.py install`. Remove with `python3 mac_background.py remove` before moving the folder, changing setup or returning to foreground use. This creates a per-user LaunchAgent. It does not wake the Mac. Run only one instance.
+
+## Turn on reminders
+
+Open **Settings → Study reminders**. Choose desktop alerts, email or both. These are independent of signing in. No Google setup is needed for the first two options.
+
+- **Enable alerts** and allow browser notifications. Keep the tab open to receive them. You can always check the bell.
+- **Use Apple Mail** on a Mac. If needed, first open **Mail → Add Account** and sign in there, including with Gmail. Allow macOS to control Mail, select your own address, then choose **Enable email reminders**. The app lists primary addresses of enabled Mail accounts. It sends to the selected address through Mail and never reads your inbox. No email password is entered into Northweek.
+- **Connect Gmail** uses the Gmail API instead. See [Google setup](#google-setup) for a new installation.
+
+Use **Send test email** to request a single generic message. Check Inbox, Sent and the Mail outbox. A successful handoff does not guarantee delivery. Keep the Mac awake and the server running. If a Mac permission was denied, check **System Settings → Privacy & Security → Automation** for the app launching Northweek. A background launcher can have different permissions. [Apple account setup](https://support.apple.com/en-ca/guide/mail/mail35803/mac) · [Automation permissions](https://support.apple.com/en-ca/guide/mac-help/mchl07817563/mac)
+
+Only one email method is active. Disconnect it before switching. New alerts start after you enable email. This setting never resends your entire task history.
 
 ## Optional sign-in
 
 - **Continue with ChatGPT** opens the official [open-source sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in). Approve Northweek if offered by your account. The app uses a loopback callback, requests identity scopes and checks the ID token. It saves a local profile, installation ID and registration for that account. No shared API key is included. The study planner below uses a separate Codex login or a copied prompt.
-- **Set up Google sign-in** accepts a Google OAuth **Web application** client JSON on this computer. Create a client in [Google Cloud](https://console.cloud.google.com/auth/clients), configure the consent screen and add the account as a test user if necessary. Register both `http://127.0.0.1:8765/callback/google` and `http://127.0.0.1:8765/callback/gmail` as authorized redirect URIs. You can also set the two GOOGLE variables below. Click **Continue with Google**. This only requests identity and verified email.
+- **Google sign-in** verifies your email only. On a configured device, **Continue with Google** opens Google directly. See [Google setup](#google-setup) for first use.
 - **My account → Sign out** clears the visible local identity. Gmail, Canvas, the local Codex CLI and their grants are independent. See [SECURITY.md](SECURITY.md) for storage and removal. Share only the public download link. Never distribute your configured folder or personal data directory.
 
-## Gmail alerts
+## Google setup
 
-1. In your own [Google Cloud project](https://console.cloud.google.com/), enable the Gmail API. Configure the OAuth consent screen and add your own Google account as a test user if appropriate.
-2. Create an OAuth **Web application** client with exact authorized redirect URI `http://127.0.0.1:8765/callback/gmail`. If you already imported the client above, skip this step. Otherwise put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the local `.env`. Never commit that file.
-3. Restart and choose **Settings → Connect Gmail**. Grant identity, email and Gmail send permissions. Only the authenticated, verified address receives reminders. The app requests no inbox access. A Google Workspace administrator may restrict access. A testing grant may expire and need reconnecting.
-4. To test delivery yourself, create a local task due tomorrow after connecting. Check the bell, your mailbox and any delivery error banner.
+Skip this section for desktop alerts or Apple Mail. Northweek ships without Google credentials. If your computer already has a client, use **Continue with Google** for identity or **Connect Gmail** for email.
 
-[Google OAuth web flow](https://developers.google.com/identity/protocols/oauth2/web-server) · [Gmail sending](https://developers.google.com/workspace/gmail/api/guides/sending)
+1. For personal use, open [Google Cloud](https://console.cloud.google.com/auth/clients), select your project, set up its audience and add your email as a test user if needed. For API email alerts, [enable Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) in the same project.
+2. Choose **Create client → Desktop app**, name it Northweek and download the client JSON. Keep it outside the repository. Desktop clients use a loopback redirect and require no manual redirect entries.
+3. Choose **Sign in → Google sign-in** or **Settings → Study reminders → Set up Gmail** (on Mac, **Google setup**). Select or drop the file once. Authorization opens for your chosen action. The app requests Gmail send access only for Gmail reminders. A testing grant may expire or an administrator may restrict it.
+4. To change the imported file, disconnect Gmail and use **Settings → Google settings → Forget imported Google file**. Revoke existing permissions separately in your Google account.
+
+Previously configured web clients and local `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `.env` still work. Web clients need `http://127.0.0.1:8765/callback/google` for login and `http://127.0.0.1:8765/callback/gmail` for email. Restart after editing environment settings. Do not distribute private credentials.
+
+[Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app) · [Gmail sending](https://developers.google.com/workspace/gmail/api/guides/sending)
 
 ## Study plan with your ChatGPT account
 
