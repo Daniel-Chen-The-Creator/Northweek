@@ -62,6 +62,13 @@ http://127.0.0.1:8765/callback/gmail
 
 **完整 API 模式**需要学校批准的 Canvas OAuth Developer Key，且学校允许本机回调。将 `.env.example` 复制成 `.env`，填写 `CANVAS_CLIENT_ID` 和 `CANVAS_CLIENT_SECRET`，按英文 README 中的回调地址和两个只读权限配置，重启后点击 **Connect Quercus / Canvas**。其他学校修改 `CANVAS_BASE`。非 Canvas 学校可尝试在 `CALENDAR_FEED` 填入可信的 HTTPS 直连日历地址。API、界面订阅、配置文件订阅按上述顺序优先使用一种。
 
+### 确认同步成功
+
+- 在 **Settings → Quercus / Canvas** 查看上次成功同步时间，点 **Sync now** 手动检查。API 模式下能看到课程数、作业数和未完成数。没有发布作业的在读课程也会出现在 **Your courses**。
+- 有截止日期的作业进入截止日所在周的 **Weekly to-do**。还没有截止日期的未完成作业进入本周，每次跨周后成功同步时顺延。其他周的作业可在 **Tasks** 查看。
+- 点作业查看 Canvas 返回的提交状态。缺少数据时显示 **Unknown**。已完成的作业在 **Tasks → Done**。点 **Save estimate & priority** 可给同步作业设定本地预计用时和优先级，再回日历生成学习计划。勾选完成不会替你向学校提交作业。
+- 公开版使用学校授权或日历订阅。不要向同学索取个人 Token。作者自测入口默认关闭，仅供开发者本人在本机测试，详见[安全说明](SECURITY.md#quercus-developer-testing)。
+
 ## 提醒和 Gmail
 
 首次同步会建立现有作业清单，以后发现新增任务或截止日期变化时提醒。距离截止不超过 72 小时且仍未完成的任务会触发一次提醒。首次导入或恢复运行时也会检查。点击铃铛查看记录。浏览器通知在 Settings → Desktop alerts 开启，需要页面保持打开。

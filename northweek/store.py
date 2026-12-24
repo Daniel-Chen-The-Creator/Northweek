@@ -6,7 +6,7 @@ import secrets
 import sqlite3
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -86,11 +86,20 @@ def reconcile(s, rows, source, now):
     # Only replace after a full, successful traversal of all pages.
     first = s["baseline"] != source
     old = s["tasks"]
+    s["canvasCourses"] = getattr(rows, "courses", [])
+    here = datetime.fromtimestamp(now, ZoneInfo(s["zone"])).date()
+    week = (here - timedelta(days=here.weekday())).isoformat()
     keep = {k: v for k, v in old.items() if v["source"] == "local"}
     for t in rows:
         prior = old.get(t["id"]) if not first else None
         t["checked"] = bool(prior and prior["checked"])
         t["done"] = t["checked"] or t["submitted"]
+        if t["source"] == "Canvas" and not t["due"]:
+            t["week"] = (prior or {}).get("week", week) if t["done"] else week
+        if prior:
+            for field in ("estimatedHours", "priority"):
+                if field in prior:
+                    t[field] = prior[field]
         keep[t["id"]] = t
         if t["done"] or first:
             continue
@@ -102,8 +111,35 @@ def reconcile(s, rows, source, now):
     reminders(s, now)
 
 
+def access_notice(s, stamp):
+    auth = s["auth"].get("canvas", {})
+    if not auth.get("developer"):
+        return None
+    expires = auth["expires"]
+    left = expires - stamp
+    if left <= 0:
+        kind = "Quercus access expired"
+    elif auth.get("rejected"):
+        kind = "Quercus authorization rejected"
+    elif left <= 86400:
+        kind = "Quercus access expires within 24 hours"
+    elif left <= 72 * 3600:
+        kind = "Quercus access expires within 72 hours"
+    else:
+        return None
+    return dict(
+        id="quercus-access",
+        course="Northweek",
+        title="Review your Quercus connection in Settings",
+        due=expires,
+    ), kind
+
+
 def reminders(s, now=None):
     now = now or int(time.time())
+    notice = access_notice(s, now)
+    if notice:
+        notify(s, *notice, now)
     for t in s["tasks"].values():
         if t["done"] or not t["due"]:
             continue
@@ -112,6 +148,8 @@ def reminders(s, now=None):
 
     # Drop stale, completed and superseded mail before sending or retrying.
     def active(a):
+        if a["task"] == "quercus-access":
+            return notice and a["due"] == notice[0]["due"] and a["kind"] == notice[1]
         t = s["tasks"].get(a["task"])
         return (
             t
@@ -134,6 +172,8 @@ def digest(items, zone):
             if a["due"]
             else "No due date"
         )
+        if a.get("task") == "quercus-access":
+            when = "Access expiry · " + when
         lines.append(f"{a['kind']} · {a['course']}\n{a['title']}\n{when}")
     return "\n\n".join(lines)
 

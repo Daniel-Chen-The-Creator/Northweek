@@ -38,6 +38,7 @@ def sync():
         with db() as s:
             source = conn.source_id(s)
             zone = s["zone"]
+            current_auth = s["auth"].get("canvas", {}).copy()
             feed = s.get("calendarUrl") or conn.FEED
         if not source:
             return
@@ -53,6 +54,24 @@ def sync():
                 else None
             )
             with db() as s:
+                if conn.source_id(s) != source:
+                    return
+                if current_auth.get("developer"):
+                    auth = s["auth"].get("canvas")
+                    if auth != current_auth:
+                        return
+                    if status == 401:
+                        auth["rejected"] = True
+                        reminders(s)
+                        s["error"] = (
+                            "Quercus rejected this credential. Replace it in Settings. Saved tasks kept."
+                        )
+                        return
+                    if isinstance(exc, conn.DevelopmentPaused):
+                        s["error"] = (
+                            "Quercus sync paused. Check Settings. Saved tasks kept."
+                        )
+                        return
                 s["error"] = (
                     "Sync failed. Previous tasks kept. "
                     + (f"HTTP {status}. " if status else "")
@@ -179,6 +198,8 @@ def state():
             termDates=s.get("termDates", []),
             gmail=s["auth"].get("gmail", {}).get("email"),
             canvas="canvas" in s["auth"],
+            developer=developer_state(s),
+            syncedCourses=len(s.get("canvasCourses", [])),
             feed=bool(conn.FEED or s.get("calendarUrl")),
             customFeed=bool(s.get("calendarUrl")),
             canvasHost=conn.CANVAS,
@@ -229,6 +250,7 @@ def term(data: Term):
             if d["end"] < s["term"]["start"] or d["start"] > s["term"]["end"]
         ]
         codes = {m.code.casefold() for m in data.meetings}
+        codes.update(c["code"].casefold() for c in s.get("canvasCourses", []))
         s["hiddenCourses"] = [key for key in s.get("hiddenCourses", []) if key in codes]
     return True
 
@@ -313,7 +335,7 @@ def course_options(s):
     meetings = (s.get("term") or {}).get("meetings", [])
     hidden = set(s.get("hiddenCourses", []))
     choices = {}
-    for meeting in meetings:
+    for meeting in [*meetings, *s.get("canvasCourses", [])]:
         name = meeting["code"]
         key = name.casefold()
         if key not in hidden:
@@ -356,7 +378,10 @@ def change_course(action: Literal["add", "rename", "remove"], data: CourseChange
             imported = next(
                 (
                     m["code"]
-                    for m in (s.get("term") or {}).get("meetings", [])
+                    for m in [
+                        *(s.get("term") or {}).get("meetings", []),
+                        *s.get("canvasCourses", []),
+                    ]
                     if m["code"].casefold() == key
                 ),
                 None,
@@ -390,16 +415,29 @@ class Block(Model):
     end: str = Field(pattern=T)
 
 
-class Task(Model):
+class Effort(Model):
+    estimatedHours: float | None = Field(
+        default=None, gt=0, le=10000, allow_inf_nan=False
+    )
+    priority: Literal["Low", "Normal", "High"] = "Normal"
+
+
+@app.post("/api/effort/{id}")
+def local_effort(id: str, data: Effort):
+    with db() as s:
+        t = s["tasks"].get(id)
+        if not t or t["source"] == "local":
+            raise HTTPException(404, "Synced task not found")
+        t.update(data.model_dump())
+    return True
+
+
+class Task(Effort):
     title: str = Field(min_length=1, max_length=200)
     course: str = Field(default="Personal", max_length=60)
     due: datetime | None = None
     block: Block | None = None
     week: date | None = None
-    estimatedHours: float | None = Field(
-        default=None, gt=0, le=10000, allow_inf_nan=False
-    )
-    priority: Literal["Low", "Normal", "High"] = "Normal"
 
 
 def save(data, id=None):
@@ -487,6 +525,141 @@ def read():
         for a in s["alerts"]:
             a["read"] = True
     return True
+
+
+def developer_state(s):
+    auth = s["auth"].get("canvas", {})
+    status = conn.dev_status(auth, now())
+    if status is None and not conn.DEV:
+        return None
+    return dict(
+        enabled=conn.DEV,
+        keychain=conn.DEV and conn.mac_vault() is not None,
+        status=status,
+        expires=auth.get("expires") if status else None,
+        remember=bool(auth.get("remember")),
+    )
+
+
+def dev_input(obj, zone):
+    # Parse this body privately. Pydantic error responses can include rejected input.
+    if not isinstance(obj, dict) or set(obj) - {"token", "expires", "remember"}:
+        raise ValueError()
+    value = obj["token"].strip()
+    if (
+        not value.isascii()
+        or not value.isprintable()
+        or " " in value
+        or not 10 <= len(value) <= 2048
+    ):
+        raise ValueError()
+    dt = datetime.fromisoformat(obj["expires"])
+    if dt.tzinfo or dt.second or dt.microsecond:
+        raise ValueError()
+    local = dt.replace(tzinfo=zone)
+    expires = int(local.timestamp())
+    if (
+        datetime.fromtimestamp(expires, zone) != local
+        or not 0 < expires - now() <= 30 * 86400
+    ):
+        raise ValueError()
+    return value, expires, obj.get("remember") is True
+
+
+def dev_connect(value, expires, remember):
+    if not conn.DEV or conn.CANVAS != conn.QUERCUS:
+        raise HTTPException(404, "Unavailable")
+    if not sync_lock.acquire(False):
+        raise HTTPException(409, "Sync in progress. Try again when it finishes.")
+    try:
+        with db() as s:
+            old = s["auth"].get("canvas", {}).copy()
+        if old and not old.get("developer"):
+            raise HTTPException(409, "Disconnect Canvas OAuth before testing.")
+        try:
+            user, rows = conn.verify_developer(value)
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            message = {
+                401: "Quercus rejected this credential. Check its expiry.",
+                403: "Your account cannot read a requested Quercus resource.",
+                429: "Quercus is busy. Wait a few minutes and try again.",
+            }.get(status, "Quercus could not complete the check. Try again later.")
+            raise HTTPException(400, message) from None
+        except Exception:
+            raise HTTPException(
+                400, "Could not verify Quercus. Prior data kept. Check your connection."
+            ) from None
+        if old and old["user"] != user:
+            raise HTTPException(
+                409, "This is another account. Disconnect the previous account first."
+            )
+        if expires <= now():
+            raise HTTPException(422, "The selected expiry has passed.")
+        auth = dict(
+            developer=True,
+            user=user,
+            host=conn.QUERCUS,
+            expires=expires,
+            remember=remember,
+            slot=secrets.token_hex(16),
+        )
+        with mail_lock:
+            try:
+                with db() as s:
+                    if s["auth"].get("canvas", {}) != old:
+                        raise HTTPException(409, "Connection changed. Please retry.")
+                    if not old:
+                        clear_remote(s)
+                    s["auth"]["canvas"] = auth
+                    s["alerts"] = [
+                        a for a in s["alerts"] if a["task"] != "quercus-access"
+                    ]
+                    s["sent"] = {
+                        k: v
+                        for k, v in s["sent"].items()
+                        if not k.startswith("quercus-access:")
+                    }
+                    reconcile(s, rows, conn.source_id(s), now())
+                    conn.hold_dev(auth, value)
+                    conn.forget_dev(old)
+            except HTTPException:
+                raise
+            except Exception:
+                try:
+                    conn.forget_dev(auth)
+                except Exception:
+                    pass
+                raise HTTPException(
+                    409,
+                    "Could not save the connection. Check local storage or unlock Keychain.",
+                ) from None
+        return dict(courses=len(rows.courses), assignments=len(rows))
+    finally:
+        sync_lock.release()
+
+
+@app.post("/api/dev/quercus")
+async def development_connection(request: Request):
+    if not conn.DEV or conn.CANVAS != conn.QUERCUS:
+        raise HTTPException(404, "Unavailable")
+    if (
+        request.headers.get("origin") != conn.ORIGIN
+        or request.headers.get("content-type", "").split(";")[0] != "application/json"
+    ):
+        raise HTTPException(403, "Open this form in the local planner.")
+    try:
+        if int(request.headers["content-length"]) > 8192:
+            raise ValueError()
+        with db() as s:
+            zone = ZoneInfo(s["zone"])
+        fields = dev_input(await request.json(), zone)
+    except Exception:
+        raise HTTPException(
+            422,
+            "Check the credential and select its actual expiry within the next 30 days.",
+        ) from None
+    return await run_in_threadpool(dev_connect, *fields)
 
 
 class Feed(Model):
@@ -588,6 +761,10 @@ def signout():
 
 @app.post("/api/connect/{provider}")
 def connect(provider: Provider):
+    if provider == "canvas":
+        with db() as s:
+            if s["auth"].get("canvas", {}).get("developer"):
+                raise HTTPException(409, "Disconnect developer testing first.")
     if not conn.enabled(provider):
         raise HTTPException(400, "Configure OAuth in .env first.")
     key = secrets.token_urlsafe(32)
@@ -619,6 +796,8 @@ def callback(request: Request, provider: Provider, state: str = "", code: str = 
         with mail_lock, db() as s:
             if provider == "gmail":
                 s.update(pending=[], mailError="")
+            elif s["auth"].get("canvas", {}).get("developer"):
+                return RedirectResponse("/#failed")
             elif s["auth"].get("canvas", {}).get("user") != auth.get("user"):
                 clear_remote(s)
             s["auth"][provider] = auth
@@ -633,6 +812,7 @@ def clear_remote(s):
         tasks={k: t for k, t in s["tasks"].items() if t["source"] == "local"},
         lastSync=0,
         baseline="",
+        canvasCourses=[],
         error="",
     )
     s["alerts"] = [a for a in s["alerts"] if a["task"] in s["tasks"]]
@@ -643,6 +823,13 @@ def clear_remote(s):
 @app.post("/api/disconnect/{provider}")
 def disconnect(provider: Provider):
     with mail_lock, db() as s:
+        if provider == "canvas":
+            try:
+                conn.forget_dev(s["auth"].get("canvas", {}))
+            except Exception:
+                raise HTTPException(
+                    409, "Unlock Keychain and retry disconnecting."
+                ) from None
         s["auth"].pop(provider, None)
         if provider == "gmail":
             s.update(pending=[], mailError="")

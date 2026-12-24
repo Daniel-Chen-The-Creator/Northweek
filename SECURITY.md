@@ -11,3 +11,13 @@ Data lives in `~/.northweek/planner.sqlite3` by default. This includes class dat
 - To reset completely, remove any LaunchAgent, stop the server, revoke grants, clear site data, and remove your private data directory and local .env after saving any needed backups. This clears coursework and reminder history. A reset does not delete messages sent to Gmail or material already shared with other services.
 
 Report security concerns privately to the repository maintainer. Include the affected version and a minimal synthetic example. Never include live account information.
+
+## Quercus developer testing
+
+The [Canvas API guidance](https://developerdocs.instructure.com/services/canvas/oauth2/file.oauth) reserves manual access tokens for personal development testing. Use institutional OAuth for other users. Never ask another person to generate or share a personal token. Keep developer mode off for ordinary installations.
+
+- The local test endpoint requires an explicit process opt-in via `NORTHWEEK_QUERCUS_DEV=1`, the exact HTTPS Quercus origin, the local browser Origin and the Northweek header. The flag contains no credential. No token belongs in this repository, a shell command or an environment file.
+- The developer check uses the profile ID to distinguish accounts, reads active student courses, assignments and submission state, and does not follow redirects. These operations are read-only. A personal credential may grant broader privileges. The local server cannot narrow its privileges at the school.
+- A temporary credential is held in server memory. The SQLite record holds account and expiry metadata. On macOS, explicitly choosing persistence uses the macOS Keychain through the native keyring backend. A compatible Python installation and an unlocked Keychain are required. Disconnect before removing the data directory. Revoke the credential separately at Quercus.
+- The developer supplies the actual expiration timestamp in the configured campus zone. The server does not discover or extend the expiry. While running, the app warns inside the 72-hour and 24-hour windows, and pauses sync at expiry or after rejection. A failed check keeps the cached tasks. A verified replacement for the same account preserves the sync baseline. Disconnect first to change accounts.
+- Closing a browser tab leaves the local process running. Restarting clears a temporary credential. A normal launch without the developer flag pauses the connection. Expired credentials cannot be used for sync. Disconnect or replace to remove a stored Keychain entry.

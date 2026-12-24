@@ -684,3 +684,238 @@ class API(unittest.TestCase):
             "2027-03-14", limits=dict(start="02:00", end="04:00", daily=[0] * 6 + [120])
         )
         self.assertEqual(result["slots"][0]["start"], "03:00")
+
+
+class QuercusDeveloper(unittest.TestCase):
+    """Synthetic credentials and HTTP fixtures only. Never contact a live school."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.enterContext(patch.object(store, "HOME", Path(temp.name)))
+        self.enterContext(patch.object(c, "CANVAS", c.QUERCUS))
+        self.enterContext(patch.object(c, "DEV", True))
+        self.enterContext(patch.object(c, "FEED", ""))
+        self.enterContext(patch.object(c, "_session", {}))
+        self.enterContext(patch.object(c, "mac_vault", return_value=None))
+        self.enterContext(patch.object(server, "now", return_value=NOW))
+        self.enterContext(patch.object(c.time, "time", return_value=NOW))
+        self.client = TestClient(
+            server.app,
+            base_url=c.ORIGIN,
+            headers={"X-Northweek": "1", "Origin": c.ORIGIN},
+        )
+        self.fake = "local-fixture-only"
+        self.calls = []
+        self.user = 14
+        self.status = 200
+        self.rows = [
+            dict(id=7, name="Undated"),
+            dict(id=8, name="Soon", due_at=self.utc(NOW + 3600)),
+            dict(id=9, name="Marked", submission={"workflow_state": "graded"}),
+            dict(id=10, name="Hidden", published=False),
+        ]
+        real_client = httpx.Client
+        self.enterContext(
+            patch.object(
+                c.httpx,
+                "Client",
+                side_effect=lambda **kw: real_client(
+                    transport=httpx.MockTransport(self.reply), **kw
+                ),
+            )
+        )
+
+    def utc(self, when):
+        return datetime.fromtimestamp(when, timezone.utc).isoformat()
+
+    def reply(self, r):
+        self.calls.append(r.url.path)
+        self.assertEqual(r.method, "GET")
+        self.assertEqual(r.url.host, "q.utoronto.ca")
+        self.assertTrue(r.headers["Authorization"].startswith("Bearer "))
+        self.assertNotIn(self.fake, str(r.url))
+        if r.url.path == "/api/v1/users/self/profile":
+            return httpx.Response(
+                200, json=dict(id=self.user, primary_email="ignored@example.org")
+            )
+        if r.url.path == "/api/v1/courses":
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": 1, "course_code": "ABC100"},
+                    {"id": 2, "course_code": "NO TASKS"},
+                ],
+            )
+        self.assertEqual(r.url.params["include[]"], "submission")
+        if r.url.path == "/api/v1/courses/2/assignments":
+            return httpx.Response(self.status, json=[])
+        return httpx.Response(200, json=self.rows)
+
+    def connect(self, status=200, **fields):
+        data = dict(token=self.fake, expires="2027-01-20T10:00")
+        res = self.client.post("/api/dev/quercus", json={**data, **fields})
+        self.assertEqual(res.status_code, status, res.text)
+        self.assertNotIn(self.fake, res.text)
+        return res.json()
+
+    def state(self):
+        res = self.client.get("/api/state")
+        self.assertNotIn(self.fake, res.text)
+        self.assertNotIn("ignored@example.org", res.text)
+        return res.json()
+
+    def test_disabled_by_default_and_bound_to_one_origin(self):
+        with patch.object(c, "DEV", False):
+            self.assertIsNone(self.state()["developer"])
+            self.connect(404)
+        with patch.object(c, "CANVAS", "https://example.org"):
+            self.connect(404)
+        res = self.client.post(
+            "/api/dev/quercus", json={}, headers={"Origin": "https://example.org"}
+        )
+        self.assertEqual(res.status_code, 403)
+        self.assertFalse(self.calls)
+
+    def test_deadlines_and_bad_input_are_private(self):
+        for date in ("2027-01-01T00:00", "2027-05-08T12:00", "not-a-date"):
+            self.connect(422, expires=date)
+        self.connect(422, unexpected=self.fake)
+        self.connect(422, token=self.fake + " bad")
+        self.assertFalse(self.calls)
+        self.assertFalse(self.state()["canvas"])
+
+    def test_courses_and_submission_sync(self):
+        self.assertEqual(self.connect(), dict(courses=2, assignments=3))
+        state = self.state()
+        self.assertEqual(state["developer"]["status"], "Connected")
+        self.assertEqual(
+            [row["name"] for row in state["courses"]], ["ABC100", "NO TASKS"]
+        )
+        self.assertEqual(state["tasks"]["canvas-1-7"]["week"], "2027-01-11")
+        self.assertTrue(state["tasks"]["canvas-1-9"]["done"])
+        self.assertEqual(state["tasks"]["canvas-1-9"]["submissionStatus"], "Graded")
+        self.assertEqual([a["kind"] for a in state["alerts"]], ["Due within 72 hours"])
+        self.rows[1]["submission"] = {"submitted_at": "2027-01-15T08:00:00Z"}
+        self.rows.append(dict(id=11, name="New assignment"))
+        server.sync()
+        server.sync()
+        state = self.state()
+        self.assertTrue(state["tasks"]["canvas-1-8"]["submitted"])
+        self.assertEqual([a["kind"] for a in state["alerts"]].count("New item"), 1)
+        self.assertEqual(state["tasks"]["canvas-1-11"]["week"], "2027-01-11")
+        self.assertNotIn(
+            self.fake.encode(), (store.HOME / "planner.sqlite3").read_bytes()
+        )
+        self.client.post(
+            "/api/courses/remove", json=dict(name="ABC100")
+        ).raise_for_status()
+        server.sync()
+        self.assertEqual(len(self.state()["courses"]), 1)
+        self.client.post(
+            "/api/courses/add", json=dict(name="ABC100")
+        ).raise_for_status()
+        self.assertTrue(self.state()["courses"][0]["imported"])
+
+    def test_rotation_is_atomic_and_reuses_the_same_baseline(self):
+        self.connect()
+        previous = self.state()
+        self.status = 403
+        self.connect(400, token="other-synthetic")
+        self.assertEqual(self.state()["tasks"], previous["tasks"])
+        self.assertEqual(list(c._session.values()), [self.fake])
+        self.status = 200
+        self.user = 88
+        self.connect(409)
+        self.user = 14
+        self.rows.append(dict(id=33, name="New"))
+        self.connect(token="other-synthetic")
+        self.assertEqual(list(c._session.values()), ["other-synthetic"])
+        self.assertEqual(len(self.state()["alerts"]), 2)
+        self.client.post("/api/disconnect/canvas").raise_for_status()
+        self.assertFalse(c._session)
+        self.assertFalse(self.state()["courses"])
+        self.assertFalse(self.state()["tasks"])
+
+    def test_rejection_and_expired_session_do_not_erase_work(self):
+        self.connect()
+        self.status = 401
+        server.sync()
+        self.assertEqual(self.state()["developer"]["status"], "Rejected")
+        self.calls.clear()
+        server.sync()
+        self.assertFalse(self.calls)
+        self.assertEqual(len(self.state()["tasks"]), 3)
+        self.status = 200
+        self.connect()
+        c._session.clear()
+        self.assertEqual(self.state()["developer"]["status"], "Session ended")
+        server.sync()
+        self.assertTrue(self.state()["tasks"])
+
+    def test_expiry_warning_windows_and_mail(self):
+        self.connect()
+        with store.db() as s:
+            s["auth"]["gmail"] = {}
+            expiry = s["auth"]["canvas"]["expires"]
+            for lead in [72 * 3600, 24 * 3600, 0]:
+                for _ in range(2):
+                    store.reminders(s, expiry - lead)
+                self.assertEqual(len(s["pending"]), 1)
+                self.assertEqual(s["pending"][0]["task"], "quercus-access")
+            notices = [x for x in s["alerts"] if x["task"] == "quercus-access"]
+            self.assertEqual(len(notices), 3)
+            self.assertNotIn(self.fake, store.digest(notices, s["zone"]))
+        self.calls.clear()
+        with (
+            patch.object(c.time, "time", return_value=expiry),
+            patch.object(server, "now", return_value=expiry),
+        ):
+            server.sync()
+            self.assertEqual(self.state()["developer"]["status"], "Expired")
+        self.assertFalse(self.calls)
+        self.assertFalse(c._session)
+
+    def test_keychain_opt_in_and_failure(self):
+        self.connect(409, remember=True)
+        self.assertFalse(self.state()["canvas"])
+        vault = MagicMock()
+        vault.get_password.return_value = self.fake
+        with patch.object(c, "mac_vault", return_value=vault):
+            self.connect(remember=True)
+            vault.set_password.assert_called_once()
+            c._session.clear()
+            server.sync()
+            self.assertTrue(self.state()["tasks"])
+            vault.get_password.assert_called_once()
+            self.client.post("/api/disconnect/canvas").raise_for_status()
+            vault.delete_password.assert_called_once()
+
+    def test_status_labels(self):
+        for sub, label in [
+            ({}, "Unknown"),
+            ({"excused": True}, "Excused"),
+            ({"missing": True}, "Missing"),
+            ({"missing": True, "workflow_state": "graded"}, "Missing"),
+            ({"workflow_state": "unsubmitted"}, "Not submitted"),
+            ({"workflow_state": "pending_review"}, "Submitted"),
+        ]:
+            self.assertEqual(c.submission_status(sub), label)
+
+    def test_remote_effort_is_local_across_sync(self):
+        self.connect()
+        path = "/api/effort/canvas-1-7"
+        self.client.post(
+            path, json=dict(estimatedHours=2.25, priority="High")
+        ).raise_for_status()
+        self.assertEqual(
+            self.client.post(path, json=dict(due="2027-02-08")).status_code, 422
+        )
+        self.rows[0]["name"] = "New title"
+        server.sync()
+        work = self.state()["tasks"]["canvas-1-7"]
+        self.assertEqual(
+            (work["title"], work["estimatedHours"], work["priority"]),
+            ("New title", 2.25, "High"),
+        )
+        self.assertEqual(work["week"], "2027-01-11")
