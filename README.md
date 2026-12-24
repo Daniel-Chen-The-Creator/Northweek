@@ -38,6 +38,15 @@ Start with an empty calendar. Existing local data survives an update. To update 
 
 Select the campus time zone in Settings before importing. The default is Toronto. Class times follow campus wall time. Deadlines represent instants and convert when you change zones.
 
+## Plan a week on the calendar
+
+1. Use the arrows beside **Weekly to-do** or choose any date under **Study plan → Starting**. The dashboard always shows the Monday–Sunday week containing that date. Click the week number or **Set term** to enter semester dates or jump to a saved term. The week containing the first teaching day is week 1. Reading weeks count. Only the active timetable supplies recurring classes. Northweek remembers earlier term dates when you import a later timetable.
+2. Add a weekly goal or an assignment with a deadline. Click **Generate plan** above the calendar. This runs locally without a sign-in. It schedules open work for the selected week, using deadlines first and priority to break ties. It deducts tracked study time and upcoming fixed blocks. An unscheduled goal without an estimate gets an hour.
+3. **Availability** sets a daily study window and separate limits for Monday through Sunday. Defaults are 08:00–22:00 and two hours a day. Set zero hours for a day off. Sessions last up to 60 minutes with a 15-minute gap before the next generated session. The planner skips classes, fixed tasks and past times. If work cannot fit, review the highlighted tasks, change availability or adjust deadlines.
+4. Select a block to open the task and start its timer. **Regenerate plan** recalculates upcoming blocks for this week. **Availability → Clear upcoming study blocks** keeps your tasks, fixed times and history. Past weeks show saved plans when available. The app cannot reconstruct weeks you never planned. The arrow on the right folds the card.
+
+The four totals above the plan follow the selected week. Planned time includes fixed and generated blocks. The separate **AI planner** tab offers optional ChatGPT advice for the next seven days.
+
 ## Import a term
 
 1. Export the ACORN weekly timetable to a text-based PDF using your browser's print feature. Use one term per file, with English weekday headings and selectable course text. Uploads are limited to 6 MB and 8 PDF pages. Only open trusted documents.
@@ -92,7 +101,7 @@ Northweek polls every 60 seconds by default after a sync completes. Set `SYNC_SE
 
 Install the latest official [Codex CLI](https://developers.openai.com/codex/cli/) with `npm install -g @openai/codex`, run `codex login` and choose **Sign in with ChatGPT**. Verify with `codex login status`. Restart Northweek from a terminal that can find the CLI. Your account and workspace must allow Codex. No OpenAI API key is needed for this workflow.
 
-**Study plan → Generate plan** runs only on request. It uses a temporary directory, read-only sandbox, ephemeral execution, no shell tool or apps and ignores user config. The scheduling prompt contains the current time, seven days of class and task intervals, budget and up to 20 numbered deadlines. Task titles are mapped locally. Codex processes the prompt through your account, subject to account limits and provider settings. Review generated suggestions before using them. The plan stays in the page and never alters the calendar. **Copy prompt for ChatGPT** also works without CLI setup. Paste the prompt in ChatGPT manually.
+**AI planner → Ask ChatGPT** runs only on request. It uses a temporary directory, read-only sandbox, ephemeral execution, no shell tool or apps and ignores user config. The scheduling prompt contains the current time, seven days of class and task intervals, budget and up to 20 numbered deadlines. Task titles are mapped locally. Codex processes the prompt through your account, subject to account limits and provider settings. Review generated suggestions before using them. The plan stays in the page and never alters the calendar. **Copy prompt for ChatGPT** also works without CLI setup. Paste the prompt in ChatGPT manually.
 
 [Account sign-in](https://developers.openai.com/codex/auth/) · [Non-interactive mode](https://developers.openai.com/codex/noninteractive/)
 
@@ -113,7 +122,7 @@ Tests use a synthetic PDF, a temporary database and mock integrations. No live a
 | `northweek/timetable.py` | ACORN text coordinates, CSV, recurrence and .ics export |
 | `northweek/store.py` | SQLite transactions, sync reconciliation and notification queue |
 | `northweek/connections.py` | Canvas, Gmail and iCalendar adapters |
-| `northweek/planner.py` | Numbered scheduling prompt and Codex invocation |
+| `northweek/planner.py` | Local scheduling, numbered prompts and optional Codex invocation |
 | `northweek/web/` | Browser interface, icons, vector illustration and self-hosted font |
 
 MIT for original code. Inter is included under the [SIL Open Font License](northweek/web/Inter-LICENSE.txt). Northweek is an independent project without university or vendor affiliation.

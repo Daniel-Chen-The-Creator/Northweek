@@ -1,4 +1,4 @@
-"""Ask the local Codex CLI to arrange anonymous numbered tasks. Never forward LMS text."""
+"""Offline calendar scheduling and optional, separate Codex advice for numbered tasks."""
 
 import json
 import os
@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .timetable import occurrences
@@ -125,3 +125,160 @@ Maximum 300 words. Daily study minutes limit: """
         if not result.stdout.strip():
             raise ValueError("No plan returned")
         return dict(plan=result.stdout.strip(), titles=titles)
+
+
+# The weekly calendar works entirely offline, independently of the optional CLI.
+def minutes_at(text):
+    h, m = text.split(":")
+    return int(h) * 60 + int(m)
+
+
+def hm(n):
+    return f"{n // 60:02}:{n % 60:02}"
+
+
+def monday(day):
+    return day - timedelta(days=day.weekday())
+
+
+def weekly_plan(s, start, limits, now):
+    """Pack this week's work into free local time. Never move a manual booking."""
+    days = [(start + timedelta(days=i)).isoformat() for i in range(7)]
+    today = now.date().isoformat()
+    when = now.isoformat(timespec="minutes")[:16]
+    first, last = (minutes_at(limits[k]) for k in ("start", "end"))
+    booked = {d: [] for d in days}
+    used = {d: 0 for d in days}
+    slots = []
+
+    def reserve(day, block, *, study=True):
+        a, b = minutes_at(block["start"]), minutes_at(block["end"])
+        booked[day].append((a, b + (15 if study else 0)))
+        if study:
+            used[day] += b - a
+
+    # When the clocks change, leave the transition out of the usable window.
+    # An interval cannot start in a skipped hour or span two copies of a time.
+    for i, day in enumerate(days):
+        midnight = datetime.combine(
+            start + timedelta(days=i), datetime.min.time(), now.tzinfo
+        )
+        if midnight.utcoffset() != (midnight + timedelta(days=1)).utcoffset():
+            for hour in range(24):
+                a = midnight + timedelta(hours=hour)
+                b = a + timedelta(hours=1)
+                if (
+                    a.utcoffset() != b.utcoffset()
+                    or a.utcoffset() != a.replace(fold=1).utcoffset()
+                ):
+                    booked[day].append((max(0, hour * 60 - 1), (hour + 1) * 60))
+
+    if s["term"]:
+        for d, item in occurrences(s["term"]):
+            if d.isoformat() in booked:
+                reserve(d.isoformat(), item, study=False)
+
+    # Never rewrite elapsed blocks, even on a mid-week replan.
+    prior = s.get("weekPlans", {}).get(days[0], {})
+    for slot in prior.get("slots", []):
+        if slot["day"] + "T" + slot["start"] <= when:
+            slots.append(slot)
+            reserve(slot["day"], slot)
+
+    spent = {}
+    for item in s["focus"]["history"]:
+        key = item["task"]
+        spent[key] = spent.get(key, 0) + item["duration"]
+    active = s["focus"]["active"]
+    if active and active["since"] is not None:
+        key = active["task"]
+        elapsed = max(0, int(now.timestamp() * 1000) - active["since"])
+        spent[key] = spent.get(key, 0) + elapsed
+
+    pending = []
+    for key, task in s["tasks"].items():
+        block = task.get("block")
+        if block and block["day"] in booked:
+            reserve(block["day"], block)
+        if task["done"]:
+            continue
+        due = datetime.fromtimestamp(task["due"], now.tzinfo) if task["due"] else None
+        target = (
+            due.date().isoformat()
+            if due
+            else task.get("week") or (block and block["day"])
+        )
+        if target not in booked:
+            continue
+        hours = task.get("estimatedHours")
+        if block and not hours:
+            continue
+        effort = max(1, round((hours or 1) * 60)) - spent.get(key, 0) // 60000
+        if block and block["day"] >= today and block["day"] <= days[-1]:
+            end = block["day"] + "T" + block["end"]
+            if end > when and (
+                not due or end <= due.isoformat(timespec="minutes")[:16]
+            ):
+                a = max(block["day"] + "T" + block["start"], when)
+                effort -= minutes_at(block["end"]) - minutes_at(a[-5:])
+        for slot in slots:
+            if slot["task"] == key and slot["day"] + "T" + slot["end"] > when:
+                effort -= minutes_at(slot["end"]) - minutes_at(when[-5:])
+        if effort > 0:
+            priority = {"High": 0, "Normal": 1, "Low": 2}[
+                task.get("priority", "Normal")
+            ]
+            pending.append((task["due"] or float("inf"), priority, key, effort))
+
+    def earliest(day, cutoff, budget):
+        if budget <= 0 or day < today:
+            return None
+        cursor = first
+        if day == today:
+            cursor = max(cursor, (now.hour * 60 + now.minute) // 5 * 5 + 5)
+        stop = last
+        if cutoff:
+            limit = cutoff.date().isoformat()
+            if day > limit:
+                return None
+            if day == limit:
+                stop = min(stop, cutoff.hour * 60 + cutoff.minute)
+        for a, b in sorted(booked[day]) + [(stop, stop)]:
+            if cursor >= stop:
+                break
+            gap = min(a, stop) - cursor
+            if gap > 0:
+                return cursor, min(gap, budget, 60)
+            cursor = max(cursor, b)
+        return None
+
+    missing = []
+    for deadline, _, key, effort in sorted(pending):
+        cutoff = (
+            None
+            if deadline == float("inf")
+            else datetime.fromtimestamp(deadline, now.tzinfo)
+        )
+        while effort:
+            choices = []
+            for i, day in enumerate(days):
+                cap = limits["daily"][i]
+                gap = earliest(day, cutoff, cap - used[day])
+                if gap:
+                    a, room = gap
+                    choices.append(
+                        (room < min(15, effort), used[day] / cap, day, a, room)
+                    )
+            if not choices:
+                missing.append({"task": key, "minutes": effort})
+                break
+            _, _, day, a, room = min(choices)
+            length = min(room, effort)
+            slot = dict(day=day, start=hm(a), end=hm(a + length), task=key)
+            slots.append(slot)
+            reserve(day, slot)
+            effort -= length
+    slots.sort(key=lambda row: (row["day"], row["start"]))
+    return dict(
+        slots=slots, missing=missing, limits=limits, created=when, zone=s["zone"]
+    )

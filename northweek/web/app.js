@@ -102,10 +102,7 @@ async function refresh(force = true) {
   if (!s) {
     s = live;
     clock();
-    selected =
-      s.term && (today < s.term.start || today > s.term.end)
-        ? s.term.start
-        : today;
+    selected = s.term && !semester(monday(today)) ? s.term.start : today;
     if (
       sessionStorage.weekDate &&
       /^\d{4}-\d\d-\d\d$/.test(sessionStorage.weekDate)
@@ -231,10 +228,206 @@ function weekTasks(w) {
         Number(a.done) - Number(b.done) || importance(b) - importance(a),
     );
 }
-function blocks(day) {
+// A displayed week is always Monday through Sunday in the campus time zone.
+function semester(w) {
+  return [s.term, ...s.termDates].find(
+    (t) => t && monday(t.start) <= w && w <= monday(t.end),
+  );
+}
+function weekNumber(w) {
+  const t = semester(w);
+  if (!t) return s.term || s.termDates.length ? "Break" : "Set term";
+  const n = 1 + (Date.parse(w) - Date.parse(monday(t.start))) / 604800000;
+  const suffix =
+    n % 100 >= 11 && n % 100 <= 13
+      ? "th"
+      : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
+  return n + suffix + " week";
+}
+function weekSwitch(w) {
+  return `<div class="weekSwitch row" role="group" aria-label="Term week">
+ ${button("todoBack", "left", "", "outline", "", "Previous to-do week")}
+ ${button("termDates", "", weekNumber(w), "outline weekBadge", "", weekNumber(w) + " · Term dates")}
+ ${button("todoForward", "right", "", "outline", "", "Next to-do week")}</div>`;
+}
+function termDates(edit = false) {
+  const w = monday(selected),
+    t = semester(w);
+  const periods = [s.term, ...s.termDates]
+    .filter(Boolean)
+    .sort((a, b) => a.start.localeCompare(b.start));
+  const active = s.term,
+    editing = edit && t && t !== active ? t : null;
+  modal(
+    "Term weeks",
+    `<p>${esc(spanText(w))}${t ? " · " + esc(t.name) + " · " + weekNumber(w) : ""}</p>
+ ${periods.map((p) => `<button class="termJump outline" data-act="goTerm" data-id="${p.start}"><b>${esc(p.name)}</b><span>${p.start} – ${p.end}</span>${icon("arrow")}</button>`).join("")}
+ <p>The week containing the first day is week 1. Each Monday starts a new week, including reading week.</p>
+ ${active && t === active ? button("edit", "edit", "Edit timetable dates", "outline") : t && !editing ? button("changePeriod", "edit", "Edit term dates", "outline") : ""}
+ <h3>${editing ? "Edit term dates" : periods.length ? "Add another term" : "Set your term"}</h3>
+ <form id="datesForm" data-previous="${editing?.start || ""}"><label>Term name<input name="name" required maxlength="60" placeholder="e.g. Winter term" value="${editing ? esc(editing.name) : periods.length ? "" : "My term"}"></label>
+ <div class="effortFields"><label>First day<input type="date" name="start" min="1971-01-01" max="2099-12-31" required value="${editing?.start || (t ? "" : selected)}"></label><label>Last day<input type="date" name="end" min="1971-01-01" max="2099-12-31" required value="${editing?.end || (t ? "" : plus(selected, 90))}"></label></div>
+ <small>${active ? "Additional dates only set week numbers. Upload that term’s PDF when you need its classes." : "You can also set these dates when you upload your timetable."}</small>
+ <button class="primary">Save term dates</button></form>`,
+  );
+}
+function planDuration(n) {
+  const h = Math.floor(n / 60),
+    m = n % 60;
+  return h && m ? h + "h " + m + "m" : m ? m + "m" : h + "h";
+}
+function manualBlocks(day) {
   return tasks()
     .filter((t) => t.block?.day === day)
     .map((t) => ({ ...t.block, code: t.course, task: t }));
+}
+function generatedBlocks(day, manual) {
+  const saved = s.weekPlans[monday(day)];
+  if (!saved) return [];
+  const fixed = [...manual, ...classes(day)];
+  return saved.slots
+    .filter((b) => {
+      if (b.day !== day) return false;
+      const t = s.tasks[b.task];
+      if (!t) return false;
+      if (day + "T" + b.start <= now) return true;
+      if (
+        t.done ||
+        !withinWeek(t, monday(day)) ||
+        (t.due && local(t.due) < day + "T" + b.end)
+      )
+        return false;
+      return !fixed.some((m) => m.start < b.end && m.end > b.start);
+    })
+    .map((b) => ({
+      ...b,
+      generated: true,
+      task: s.tasks[b.task],
+      code: s.tasks[b.task].course,
+    }));
+}
+function unscheduled(w, items) {
+  const spent = new Map();
+  const record = (task, ms) => spent.set(task, (spent.get(task) || 0) + ms);
+  for (const i of s.focus.history) record(i.task, i.duration);
+  const a = s.focus.active;
+  if (a?.since != null) record(a.task, Math.max(0, Date.now() - a.since));
+  const result = [];
+  for (const t of weekTasks(w)) {
+    const d = dueDay(t) || t.week || t.block?.day;
+    if (t.done || !d || monday(d) !== w || (t.block && !t.estimatedHours))
+      continue;
+    let left =
+      Math.max(1, Math.round((t.estimatedHours || 1) * 60)) -
+      Math.floor((spent.get(t.id) || 0) / 60000);
+    const fixed = t.block && t.block.day < w ? [t.block] : [];
+    for (const b of [...items.filter((i) => i.task.id === t.id), ...fixed]) {
+      const end = b.day + "T" + b.end;
+      if (end <= now || (t.due && end > local(t.due))) continue;
+      left -=
+        minutes(b.end) -
+        minutes(b.day + "T" + b.start < now ? now.slice(-5) : b.start);
+    }
+    if (left > 0)
+      result.push({
+        id: t.id,
+        title: t.title,
+        minutes: left,
+        late: t.due && local(t.due) <= now,
+      });
+  }
+  return result;
+}
+function planCell(day, i, items, budget) {
+  const used = items.reduce(
+    (sum, x) => sum + minutes(x.end) - minutes(x.start),
+    0,
+  );
+  const label = days[i].slice(0, 3);
+  const content = items
+    .map(
+      (b) =>
+        `<button type="button" data-act="task" data-id="${esc(b.task.id)}" class="slotCard ${hue(b.code)} ${b.task.done ? "finished" : ""}" title="${esc(b.code + " · " + b.task.title)}"><span>${b.start} – ${b.end}${b.generated ? "" : " · Fixed"}</span><b>${esc(b.task.title)}</b></button>`,
+    )
+    .join("");
+  return `<div class="planDay ${today === day ? "isToday" : ""}"><div class="dayLoad">
+ <div class="row between"><b>${label} ${Number(day.slice(-2))}</b><span>${planDuration(used)} / ${planDuration(budget)}</span></div>
+ <div class="loadLine"><div style="width:${Math.min(100, (100 * used) / (budget || 1))}%"></div></div></div>
+ <div class="planItems">${content || `<span>${day < today ? "Past day" : budget ? "No blocks planned" : "Day off"}</span>`}</div></div>`;
+}
+function weeklyBoard(w) {
+  const saved = s.weekPlans[w],
+    past = w < monday(today),
+    limits = saved?.limits || s.weekLimits;
+  const dates = days.map((_, i) => plus(w, i));
+  const daily = dates.map(blocks),
+    missing = past ? [] : unscheduled(w, daily.flat());
+  const extra = missing.reduce((n, t) => n + t.minutes, 0);
+  const zone = esc(s.zone.split("/").at(-1).replaceAll("_", " "));
+  const hint = past
+    ? saved
+      ? "Saved plan · " + esc(saved.created.replace("T", " "))
+      : "No saved plan for this week."
+    : zone + " time · Up to 60 min focus + 15 min break";
+  const action = past
+    ? button("today", "calendar", "This week", "outline")
+    : button("limits", "clock", "Availability", "outline") +
+      button(
+        "buildWeek",
+        "calendar",
+        saved ? "Regenerate plan" : "Generate plan",
+        "primary",
+      );
+  const collapsed = localStorage.planCollapsed === "1";
+  return `<div class="planTop row between wrap">
+ <div class="row wrap planTitle"><h2 class="row">${icon("plan")}Study plan</h2>
+ <div class="row weekPicker">${button("planBack", "left", "", "outline", "", "Previous plan week")}
+ <label>Starting<input type="date" id="planDate" aria-label="Choose any date for the study week" min="1970-01-01" max="2099-12-31" value="${w}"></label>
+ ${button("planForward", "right", "", "outline", "", "Next plan week")}</div></div>
+ <div class="row planButtons">${action}<button type="button" data-act="collapsePlan" aria-label="${collapsed ? "Expand" : "Collapse"} study plan" aria-expanded="${!collapsed}" class="foldPlan">${icon("right")}</button></div></div>
+ <div class="planBody" ${collapsed ? "hidden" : ""}>
+ <div class="planNote row between wrap"><span>${esc(spanText(w))}${!past && saved ? " · Saved locally" : ""}</span><span>${hint}</span></div>
+ ${extra ? `<div class="needsTime"><b>${planDuration(extra)} still to schedule</b><span>${missing.map((t) => `<button data-act="task" data-id="${esc(t.id)}">${esc(t.title)} · ${planDuration(t.minutes)}${t.late ? " (overdue)" : ""}</button>`).join(" ")}${missing.some((t) => t.late) ? " Review overdue deadlines." : saved ? " Adjust availability or regenerate." : ""}</span></div>` : ""}
+ <div class="planGrid">${dates.map((d, i) => planCell(d, i, daily[i], limits.daily[i])).join("")}</div></div>`;
+}
+function availability() {
+  const w = monday(selected),
+    v = s.weekPlans[w]?.limits || s.weekLimits;
+  modal(
+    "Study availability",
+    `<p>${esc(spanText(w))} · ${esc(s.zone)}</p>
+ <form id="limitsForm" data-week="${w}">
+ <div class="effortFields"><label>Start after<input name="start" type="time" value="${v.start}" required></label>
+ <label>Finish by<input name="end" type="time" value="${v.end}" required></label></div>
+ <h3>Study hours per day</h3><div class="dayBudgets">${days.map((d, i) => `<label>${d.slice(0, 3)}<input name="day${i}" type="number" required min="0" max="12" step="0.25" value="${v.daily[i] / 60}"></label>`).join("")}</div>
+ <small>Use 0 for a day off. Classes and fixed tasks stay in place. Each task without an estimate gets one hour unless you already scheduled it.</small>
+ <small>These hours become the default for new weeks. Other saved plans stay unchanged.</small>
+ <button class="primary">${icon("calendar")}Save &amp; generate plan</button>
+ ${s.weekPlans[w]?.slots.some((b) => b.day + "T" + b.start > now) ? button("clearWeek", "", "Clear upcoming study blocks", "danger", w) : ""}</form>`,
+  );
+}
+async function makeWeek(week, limits) {
+  const result = await api("week-plan", { week, limits });
+  if (dialog.open) dialog.close();
+  localStorage.planCollapsed = "0";
+  await refresh();
+  const n = result.slots.length;
+  if (!n && !result.missing.length && !weekTasks(week).some((t) => !t.done)) {
+    $("#quickTitle")?.focus();
+    return toast("Add a goal for this week, then generate your plan.");
+  }
+  toast(
+    result.missing.length
+      ? "Plan saved. Some tasks still need time."
+      : "Plan saved for " + spanText(week),
+  );
+}
+
+function blocks(day) {
+  const manual = manualBlocks(day);
+  return [...manual, ...generatedBlocks(day, manual)].sort((a, b) =>
+    a.start.localeCompare(b.start),
+  );
 }
 function schedule(day) {
   return [...classes(day), ...blocks(day)].sort((a, b) =>
@@ -246,7 +439,7 @@ function overview(w) {
     done = todo.filter((t) => t.done).length;
   const progress = todo.length ? (done / todo.length) * 100 : 0;
   const prev = $("#quickTitle")?.value || "";
-  const top = `<div class="row between"><h2 class="row">${icon("tasks")}Weekly to-do</h2><span class="counter">${done} of ${todo.length} done</span></div>
+  const top = `<div class="row wrap weeklyTop"><h2 class="row">${icon("tasks")}Weekly to-do</h2>${weekSwitch(w)}<span class="counter">${done} of ${todo.length} done</span></div>
  <div class="progress" role="progressbar" aria-label="Weekly completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}"><div style="width:${progress}%"></div></div>`;
   $("#side").innerHTML = `<section class="card weekly">${top}
  <div class="weeklist">${todo.length ? todo.map((t) => taskRow(t, true)).join("") : `<div class="blankWeek"><div class="emptyCheck">${icon("check")}</div><div><b>No tasks this week</b><span>Add a goal below or choose a time on the calendar.</span></div></div>`}</div>
@@ -533,7 +726,7 @@ function render() {
   $("#nav").innerHTML = [
     ["calendar", "Calendar"],
     ["tasks", "Tasks"],
-    ["plan", "Study plan"],
+    ["plan", "AI planner"],
   ]
     .map(([v, title]) => button(v, v, title, view === v ? "active" : ""))
     .join("");
@@ -564,7 +757,7 @@ function render() {
     calendarView = view === "calendar";
   const pager = `<div class="row pager">${button("prev", "left", "", "square", "", "Previous week")}${button("next", "right", "", "square", "", "Next week")}${button("today", "", "Today", "outline")}</div>`;
   $("#top").innerHTML =
-    `<div class="row heading"><h1>${calendarView ? spanText(start) : view === "tasks" ? "Tasks" : "Study plan"}</h1>${calendarView ? pager : ""}</div><div class="row actions">${calendarView ? button("import", "upload", "Upload PDF", "outline") : ""}${button("addTask", "plus", "Add task", "primary")}</div>`;
+    `<div class="row heading"><h1>${calendarView ? spanText(start) : view === "tasks" ? "Tasks" : "AI planner"}</h1>${calendarView ? pager : ""}</div><div class="row actions">${calendarView ? button("import", "upload", "Upload PDF", "outline") : ""}${button("addTask", "plus", "Add task", "primary")}</div>`;
   const content = $("#content");
   const scroll = $(".board")?.scrollLeft || 0,
     vertical = $(".board")?.scrollTop || 0;
@@ -575,7 +768,13 @@ function render() {
       '<section id="metrics" class="card" aria-label="Week summary"></section>',
     );
   if (calendarView) {
+    if (!$("#weekPlanner"))
+      $("#metrics").insertAdjacentHTML(
+        "afterend",
+        '<section id="weekPlanner" aria-label="Weekly study plan" class="card"></section>',
+      );
     overview(start);
+    $("#weekPlanner").innerHTML = weeklyBoard(start);
     setupCourses();
     $(".weeklist").scrollTop = weekScroll;
     if (quickActive) $("#quickTitle").focus({ preventScroll: true });
@@ -798,7 +997,7 @@ function settings() {
  ${!s.canvas ? `<section><b>Private calendar feed</b><p>In Quercus, open Calendar → Calendar Feed. Paste your private .ics link below. Dated items only. Keep this link secret.</p>${s.customFeed ? button("removeFeed", "", "Remove feed", "outline") : `<form id="feedForm"><input type="password" name="url" required maxlength="4096" aria-label="Calendar link" autocomplete="off" placeholder="${esc(s.canvasHost)}/…ics"><button class="outline">Connect calendar feed</button></form>`}</section>` : ""}
  ${integration("Gmail", "gmail", s.gmail ? "Sending alerts to " + esc(s.gmail) : "Email new items, deadline changes and 72-hour reminders to yourself. Enable the Gmail API in your Google project for sending. No inbox access.")}
  <section><b>Desktop alerts</b><p>With this page open, show alerts on this device.</p>${button("desktop", "", "Notification" in window && Notification.permission === "granted" && localStorage.desktop ? "Turn off" : "Enable alerts", "outline")}</section>
- <section><b>ChatGPT via Codex</b><p>${s.codex ? "CLI found. Use codex login in your terminal to sign in with ChatGPT." : "Install @openai/codex and run codex login, or copy the prompt from Study plan."}</p></section>
+ <section><b>ChatGPT via Codex</b><p>${s.codex ? "CLI found. Use codex login in your terminal to sign in with ChatGPT." : "Install @openai/codex and run codex login, or copy the prompt from AI planner."}</p></section>
  <section><b>Share Northweek</b><p>Send a friend the public app. Their download starts with an empty planner. Your data stays on this computer.</p><div class="row wrap">${button("share", "", "Copy download link", "outline")}${link(downloadURL, "Download ZIP")}</div></section>
  <section><b>Timetable & data</b><p>Local storage · one active term. Save a calendar snapshot before replacing your timetable.</p><div class="row wrap">${button("edit", "edit", "Edit classes", "outline")}${button("import", "upload", "Import", "outline")}${button("ics", "download", "Export .ics", "outline")}</div></section></div>`,
   );
@@ -969,7 +1168,7 @@ function study() {
      ? "<p>Add an open task to start planning.</p>"
      : `<label>Daily study budget<select id="budget">${[30, 60, 90, 120, 180, 240].map((n) => `<option value="${n}" ${n === 120 ? "selected" : ""}>${n} minutes</option>`).join("")}</select></label>
  <p>${s.codex ? "Generate a plan with Codex signed in to ChatGPT, or copy the prompt." : "Copy your schedule and paste it into ChatGPT to make a plan."} The prompt includes numbered deadlines, busy times, the current time and your daily budget. Task names stay here.</p>
- <div class="row wrap">${s.codex ? button("generate", "plan", "Generate plan", "primary") : ""}${button("copy", "external", "Copy prompt for ChatGPT", "outline")}</div>
+ <div class="row wrap">${s.codex ? button("generate", "plan", "Ask ChatGPT", "primary") : ""}${button("copy", "external", "Copy prompt for ChatGPT", "outline")}</div>
  <p id="planStatus" role="status">${!s.codex ? "For automatic plans, see Settings → ChatGPT via Codex." : ""}</p>
  ${plan ? `<h3>Suggested schedule</h3><pre>${esc(plan.plan)}</pre><h3>Task key at generation</h3><ol>${plan.titles.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
  <h3>Current task key</h3>${items.map((t, i) => `<p><b>#${i + 1}</b> · ${esc(t.title)} · ${t.due ? local(t.due).replace("T", " ") : "No deadline"}</p>`).join("")}`
@@ -996,6 +1195,45 @@ async function act(b) {
   }
   if (["chooseCourse", "renameCourse", "removeCourse"].includes(a))
     return courseAction(a, id);
+  if (a === "termDates" || a === "changePeriod")
+    return termDates(a === "changePeriod");
+  if (a === "goTerm") {
+    selected = id;
+    dialog.close();
+    return render();
+  }
+  if (a === "collapsePlan") {
+    const body = $(".planBody");
+    body.hidden = !body.hidden;
+    localStorage.planCollapsed = body.hidden ? "1" : "0";
+    b.setAttribute("aria-expanded", String(!body.hidden));
+    b.setAttribute(
+      "aria-label",
+      (body.hidden ? "Expand" : "Collapse") + " study plan",
+    );
+    return;
+  }
+  if (a === "buildWeek") {
+    const w = monday(selected);
+    if (!weekTasks(w).some((t) => !t.done) && !s.weekPlans[w]) {
+      $("#quickTitle").focus();
+      return toast("Add a goal for this week, then generate your plan.");
+    }
+    return makeWeek(w);
+  }
+  if (a === "clearWeek") {
+    if (
+      !confirm(
+        "Remove upcoming generated blocks for this week? Fixed times, tasks and study history will stay.",
+      )
+    )
+      return;
+    await api("week-plan", { week: id, clear: true });
+    dialog.close();
+    await refresh();
+    return toast("Upcoming study blocks cleared.");
+  }
+  if (a === "limits") return availability();
   if (a === "goAssignment") return openAssignment(id || undefined);
   if (a === "newCourse") {
     $(".coursesCard").scrollIntoView({ block: "nearest" });
@@ -1132,8 +1370,21 @@ async function act(b) {
   }
   if (a === "filter") filter = id;
   if (a === "week" || a === "agenda") mode = a;
-  if (a === "prev" || a === "next")
-    selected = plus(selected, a === "prev" ? -7 : 7);
+  if (
+    [
+      "prev",
+      "next",
+      "todoBack",
+      "todoForward",
+      "planBack",
+      "planForward",
+    ].includes(a)
+  ) {
+    const next = plus(selected, a === "prev" || a.endsWith("Back") ? -7 : 7);
+    if (next < "1970-01-01" || next > "2099-12-31")
+      return toast("Select a week between 1970 and 2099.");
+    selected = next;
+  }
   if (a === "today") selected = today;
   if (a === "termStart") selected = s.term.start;
 
@@ -1251,6 +1502,11 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", async (e) => {
   const el = e.target;
   try {
+    if (el.id === "planDate") {
+      if (!el.value || !el.validity.valid) return;
+      selected = el.value;
+      return render();
+    }
     if (el.id === "assignCourse") chooseCourse(el.value);
     if (el.id === "assignDue") el.dataset.edited = "1";
     if (el.id === "zone") {
@@ -1291,6 +1547,25 @@ document.addEventListener("submit", async (e) => {
   const b = e.submitter;
   if (b) b.disabled = true;
   try {
+    if (f.id === "datesForm") {
+      await api("term-dates", {
+        ...fields,
+        previous: f.dataset.previous || null,
+      });
+      selected = fields.start;
+      dialog.close();
+      await refresh();
+      return toast("Term saved. This is your first week.");
+    }
+    if (f.id === "limitsForm") {
+      const limits = {
+        start: fields.start,
+        end: fields.end,
+        daily: days.map((d, i) => Number(fields["day" + i]) * 60),
+      };
+      await makeWeek(f.dataset.week, limits);
+      return;
+    }
     if (f.id === "assignmentForm") {
       await submitAssignment(f, fields);
       return;
@@ -1360,13 +1635,6 @@ document.addEventListener("submit", async (e) => {
       if ($("#assignCourse") && !$("#assignTitle").value)
         delete $("#assignCourse").dataset.key;
       view = "calendar";
-      if (
-        selected === start &&
-        index(start) > 0 &&
-        plus(monday(start), 7) <= end &&
-        !meetings.some((m) => m.day >= index(start) && m.repeat !== 3)
-      )
-        selected = plus(monday(start), 7);
     } else {
       if (!fields.title.trim()) throw Error("Give your task a name.");
       Object.assign(fields, readEffort(fields));
