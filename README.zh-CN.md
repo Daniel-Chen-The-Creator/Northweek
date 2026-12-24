@@ -64,6 +64,19 @@ Windows 用户可安装带 Python Launcher 的 Python，运行 `start.cmd`。Lin
 - 点作业查看 Canvas 返回的提交状态。缺少数据时显示 **Unknown**。已完成的作业在 **Tasks → Done**。点 **Save estimate & priority** 可给同步作业设定本地预计用时和优先级，再回日历生成学习计划。勾选完成不会替你向学校提交作业。
 - 公开版使用学校授权或日历订阅。不要向同学索取个人 Token。作者自测入口默认关闭，仅供开发者本人在本机测试，详见[安全说明](SECURITY.md#quercus-developer-testing)。
 
+## 在日历上看老师的通知
+
+1. 先保存本学期课表，核对开学日期、班号和单双周。连接有相应权限的 Quercus API 后，点 **Settings → Quercus / Canvas → Sync now**，稍等后台检查。仅用 `.ics` 订阅无法获取公告和课程正文。
+2. 点 **Weekly calendar → Course updates**，或在 **Week / Agenda** 里点有标记的课。**Change** 表示可能停课或改期，**Topic** 是授课内容，**Prepare** 是课前准备。普通公告按发布日期显示。只有日期、无法对应具体课节的标记会出现在 **Notes** 行。
+3. **All** 可查看其他周，**Check** 集中显示需要核实的内容。点 **Open original on Canvas** 核对老师原文和班号。点 **Add to weekly to-do** 可修改标题后加入本地待办。标记不会自动删课、改学习计划、发邮件或更改导出的日历。
+4. 用 **Hide note** 隐藏单条标记。在设置的 **Course updates** 下可恢复、查看读取失败的栏目，或单独关闭标记。重新保存课表或修改时区后会清除缓存及隐藏记录，重新匹配。
+
+默认每轮同步检查近 28 天的可见公告，约每 15 分钟检查一次 Modules 及其条目标题和 Pages 正文。权限、限流、休眠及网络会影响刷新。显示 **Saved** 时为旧记录，暂不附到课节。每门课的每类来源最多检查 350 份内容、保留 120 条标记。长文和复杂表格可能只识别一部分。
+
+本地英文规则按课程代码、LEC / TUT / PRA、日期和教学周匹配。公告里的 “this week” 以学校时区的发布日期为准。第一周从开学日所在周的周一算起。明确写了 “No tutorial this week” 或指定周的 Tutorial 栏写了 “None” 才可能提示变动。空白、缺少资料不会被当成停课。附件、图片和校外工具不在读取范围内。**是否去上课请以老师原文为准。**
+
+学校 OAuth 需要先批准[英文说明中的四项额外只读权限](README.md#course-updates-on-your-calendar)，在本机 `.env` 加入 `CANVAS_COURSE_UPDATES=1`，重启并重新授权。原有授权不会自动扩权。作者本人已启用的 Quercus 开发测试连接默认检查这些栏目，受账号实际权限限制。
+
 ## 提醒和 Gmail
 
 首次同步会建立现有作业清单，以后发现新增任务或截止日期变化时提醒。距离截止不超过 72 小时且仍未完成的任务会触发一次提醒。首次导入或恢复运行时也会检查。点击铃铛查看记录。浏览器通知在 Settings → Study reminders → Enable alerts 开启，需要页面保持打开。

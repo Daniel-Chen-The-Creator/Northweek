@@ -97,7 +97,10 @@ function clock() {
 async function refresh(force = true) {
   const data = await api("state");
   const changed =
-    !live || data.revision !== live.revision || data.syncing !== live.syncing;
+    !live ||
+    data.revision !== live.revision ||
+    data.syncing !== live.syncing ||
+    data.courseUpdates?.scanning !== live.courseUpdates?.scanning;
   live = data;
   if (!s) {
     s = live;
@@ -430,9 +433,14 @@ function blocks(day) {
   );
 }
 function schedule(day) {
-  return [...classes(day), ...blocks(day)].sort((a, b) =>
-    a.start.localeCompare(b.start),
-  );
+  return [
+    ...classes(day).map((m) => ({
+      ...m,
+      dayKey: day,
+      notes: classNotes(day, m.i),
+    })),
+    ...blocks(day),
+  ].sort((a, b) => a.start.localeCompare(b.start));
 }
 function overview(w) {
   const todo = weekTasks(w),
@@ -786,6 +794,7 @@ function render() {
   content.innerHTML = calendarView
     ? (s.term?.meetings.length ? "" : uploadArea("inlineFile")) +
       title +
+      updatesStrip(start) +
       calendar(start)
     : view === "tasks"
       ? taskPage()
@@ -811,6 +820,172 @@ function lanes(events) {
   }
   return events;
 }
+function notices() {
+  return s.courseUpdates?.markers || [];
+}
+function markerStyle(n) {
+  return n.stale || n.review
+    ? "verify"
+    : n.kind === "Class change"
+      ? "change"
+      : n.kind === "Prepare"
+        ? "prep"
+        : "news";
+}
+function markerName(n) {
+  return n.stale
+    ? "Saved"
+    : n.review
+      ? "Check"
+      : n.kind === "Class change"
+        ? "Change"
+        : n.kind === "Announcement"
+          ? "Notice"
+          : n.kind;
+}
+function markerDay(n) {
+  return n.day
+    ? pretty(n.day, { month: "short", day: "numeric", year: "numeric" })
+    : "Date unclear";
+}
+function byWeek(w) {
+  return notices()
+    .filter((n) => n.day && monday(n.day) === w)
+    .sort((a, b) => a.day.localeCompare(b.day));
+}
+function updatesStrip(w) {
+  const info = s.courseUpdates;
+  if (!info?.on) return "";
+  const week = byWeek(w),
+    count = week.length,
+    review = notices().filter((n) => n.review && !n.day).length;
+  const highlight =
+    week.find((n) => n.kind === "Class change" && !n.stale) ||
+    week.find((n) => n.kind === "Prepare") ||
+    week[0];
+  const caption = highlight
+    ? highlight.course +
+      " · " +
+      (highlight.kind === "Announcement" ? highlight.title : highlight.excerpt)
+    : info.scanning
+      ? "Checking course material…"
+      : review
+        ? review + " undated notes to review"
+        : info.issues.length
+          ? "Some sources unavailable"
+          : "No updates for this week";
+  return `<button type="button" class="updateStrip ${highlight ? markerStyle(highlight) : "news"}" data-act="notices" data-id="${count ? "week" : "all"}">
+  ${icon("bell")}<strong>Course updates <span>${count}</span></strong><span class="updatePreview">${esc(caption)}</span><b>View all ${icon("right")}</b></button>`;
+}
+function markerSettings() {
+  const info = s.courseUpdates;
+  if (!info) return "";
+  if (!info.allowed)
+    return "<p>Course markers need the extra Canvas read permissions listed in the setup guide.</p>";
+  return `<div class="noticeControls"><div class="row wrap between"><b>Course updates</b>${button("noticePref", "", info.on ? "Turn off markers" : "Enable markers", "text", info.on ? "off" : "on")}</div>
+ <p>${info.on ? "Announcements, modules and pages add notes to your calendar. Check the original before skipping a class." : "Course notes are off. Assignments still sync."}</p>
+ ${
+   info.on
+     ? `<small>${info.scanning ? "Checking course material…" : info.limited ? "Canvas requested a pause. Showing saved notes." : info.checked ? "Last result · " + local(info.checked).replace("T", " ") : "Waiting for the next sync"}</small>
+ ${info.issues.length ? `<details><summary>${info.issues.length} sources need attention</summary>${info.issues.map((x) => `<p>${esc(x)}</p>`).join("")}</details>` : ""}
+ <div class="row wrap">${button("notices", "", "View all updates", "text", "all")}${info.hidden ? button("noticePref", "", "Restore hidden (" + info.hidden + ")", "text", "restore") : ""}</div>`
+     : ""
+ }</div>`;
+}
+function classNotes(day, i) {
+  return notices()
+    .filter((n) => n.links.some((x) => x.day === day && x.index === i))
+    .sort(
+      (a, b) =>
+        Number(b.kind === "Class change") - Number(a.kind === "Class change"),
+    );
+}
+function badge(notes) {
+  if (!notes.length) return "";
+  const n = notes[0];
+  return `<em class="courseBadge ${markerStyle(n)}">${markerName(n)}${notes.length > 1 ? " +" + (notes.length - 1) : ""}</em>`;
+}
+function dayNotes(day) {
+  return notices().filter((n) => n.day === day && !n.links.length);
+}
+function noteChips(day) {
+  const notes = dayNotes(day);
+  if (!notes.length) return "";
+  const n = notes[0];
+  return `<button class="noteChip ${markerStyle(n)}" data-act="notices" data-id="${day}" title="${esc(n.course + " · " + n.title)}">${markerName(n)}${notes.length > 1 ? " +" + (notes.length - 1) : ""}</button>`;
+}
+function noticeRow(n) {
+  return `<button class="updateRow" data-act="notice" data-id="${n.id}"><span class="row wrap">${badge([n])}<b>${esc(n.course)}</b><small>${markerDay(n)}</small></span><strong>${esc(n.title)}</strong>${n.excerpt !== n.title ? `<span class="updateExcerpt">${esc(n.excerpt)}</span>` : ""}</button>`;
+}
+let lastNotices = "week";
+function showNotices(scope = "week") {
+  lastNotices = scope;
+  const week = byWeek(monday(selected));
+  const all = [...notices()].sort((a, b) =>
+    (b.posted || b.day || "").localeCompare(a.posted || a.day || ""),
+  );
+  const list =
+    scope === "all"
+      ? all
+      : scope === "week"
+        ? week
+        : scope === "review"
+          ? all.filter((n) => n.review || n.stale)
+          : all.filter((n) => n.day === scope);
+  const info = s.courseUpdates;
+  const caption =
+    scope === "week"
+      ? spanText(monday(selected))
+      : scope === "all"
+        ? "All dates"
+        : scope === "review"
+          ? "Check dates and sections"
+          : pretty(scope);
+  modal(
+    "Course updates",
+    `<div class="row wrap updateTabs">${[
+      ["week", "This week"],
+      ["all", "All"],
+      ["review", "Check"],
+    ]
+      .map(([id, label]) =>
+        button("notices", "", label, scope === id ? "primary" : "outline", id),
+      )
+      .join("")}</div>
+ <p class="updateSummary">${esc(caption)} · ${list.length} ${list.length === 1 ? "note" : "notes"}</p>
+ ${info?.issues.length || info?.limited ? `<div class="row wrap between"><small>Some sources are unavailable.</small>${button("settings", "", "See details", "text")}</div>` : ""}
+ ${list.map(noticeRow).join("") || "<p>No matching notes. Your timetable stays unchanged.</p>"}`,
+  );
+}
+function noticeDetail(n) {
+  const matching = n.links
+    .map((x) => {
+      const m = s.term?.meetings[x.index];
+      return m
+        ? `<div class="matchTime">${icon("calendar")}${pretty(x.day)} · ${esc(m.section)} · ${m.start}–${m.end}</div>`
+        : "";
+    })
+    .join("");
+  const week = monday(n.day || selected);
+  const title = (n.kind === "Announcement" ? n.title : n.excerpt).slice(0, 200);
+  const existing = Object.values(s.tasks).find(
+    (t) => t.title === title && t.course === n.course && withinWeek(t, week),
+  );
+  modal(
+    "Course update",
+    `<div class="noteDetail"><div class="row wrap">${badge([n])}<strong>${esc(n.course)}</strong></div>
+ <h3>${esc(n.title)}</h3>
+ <small>${esc(n.source)}${n.posted ? " · " + (n.source === "Page" ? "Updated " : "Posted ") + pretty(n.posted, { month: "short", day: "numeric", year: "numeric" }) : ""}</small>
+ ${n.excerpt !== n.title ? `<blockquote>${esc(n.excerpt)}</blockquote>` : ""}
+ ${matching}
+ <p>${n.stale ? "Saved copy. Refresh failed. Check Canvas for the latest version." : esc(n.reason) + "."} Your timetable is unchanged.</p>
+ ${link(n.url, "Open original on Canvas")}
+ <div class="row wrap">${n.day ? button("noticeJump", "calendar", "Go to date", "outline", n.day) : ""}${button("hideNotice", "", "Hide note", "text", n.id)}</div>
+ ${existing ? button("task", "tasks", "View task", "outline", existing.id) : `<form id="noticeTask" data-marker="${n.id}"><label>Add to weekly to-do · ${pretty(week)} – ${pretty(plus(week, 6))}<input name="title" value="${esc(title)}" maxlength="200" required></label><button class="primary">${icon("plus")}Add to weekly to-do</button></form>`}
+ ${button("notices", "left", "Course updates", "text", lastNotices)}</div>`,
+  );
+}
+
 function calendar(start) {
   const dates = days.map((_, i) => plus(start, i));
   const all = dates.map((d) => lanes(schedule(d)));
@@ -822,7 +997,7 @@ function calendar(start) {
 
   if (mode === "agenda")
     return (
-      `<div class="card agenda">${dates.map((d, i) => `<section><div class="row between"><h3 class="${d === today ? "violet" : ""}">${days[i]} · ${pretty(d)}</h3>${button("slot", "plus", "", "square", d, "Add task on " + pretty(d))}</div>${all[i].map(agendaItem).join("") + due[i].map((t) => taskRow(t)).join("") || '<p class="muted">No scheduled items</p>'}</section>`).join("")}</div>` +
+      `<div class="card agenda">${dates.map((d, i) => `<section><div class="row between"><h3 class="${d === today ? "violet" : ""}">${days[i]} · ${pretty(d)}</h3>${button("slot", "plus", "", "square", d, "Add task on " + pretty(d))}</div>${noteChips(d) + all[i].map(agendaItem).join("") + due[i].map((t) => taskRow(t)).join("") || '<p class="muted">No scheduled items</p>'}</section>`).join("")}</div>` +
       footer()
     );
   const first = Math.floor(
@@ -832,8 +1007,10 @@ function calendar(start) {
     Math.max(1200, ...all.flat().map((m) => minutes(m.end))) / 60,
   );
   const hours = last - first;
-  return `<div class="card board"><div class="grid" style="--hours:${hours}">
+  const showBand = dates.some((d) => dayNotes(d).length);
+  return `<div class="card board"><div class="grid ${showBand ? "withUpdates" : ""}" style="--hours:${hours}">
  <div class="corner">${icon("clock")}</div>${dates.map((d, i) => `<button class="day ${d === today ? "today" : ""} ${selected === d ? "picked" : ""}" data-act="day" data-id="${d}"><span>${days[i].slice(0, 3)}</span><strong>${Number(d.slice(-2))}</strong></button>`).join("")}
+ ${showBand ? `<div class="dueLabel">Notes</div>${dates.map((d) => `<div class="dueBox noteBox">${noteChips(d)}</div>`).join("")}` : ""}
  <div class="dueLabel">Due</div>${dates.map((d, i) => `<div class="dueBox">${due[i].map((t) => `<button class="dueChip ${hue(t.course)}" data-act="task" data-id="${t.id}" title="${esc([t.course, t.title, local(t.due).slice(-5), t.priority, t.estimatedHours ? t.estimatedHours + "h est." : ""].filter(Boolean).join(" · "))}"><i></i>${t.priority === "High" ? "! " : ""}${esc(t.title)}</button>`).join("")}</div>`).join("")}
  <div class="axis">${Array.from({ length: hours }, (_, i) => `<span style="top:calc(var(--slot) * ${i})">${hour(first + i)}</span>`).join("")}</div>
  ${dates
@@ -859,7 +1036,7 @@ function calendar(start) {
              detail = m.task
                ? m.start + " – " + m.end
                : m.section + (m.repeat > 1 ? " · 2w" : "");
-           return `<button class="event ${m.task ? "personal " + (m.task.done ? "finished" : "") : hue(m.code)} ${h < 60 ? "small" : ""}" data-act="${m.task ? "task" : "meeting"}" data-id="${m.task?.id || m.i}" title="${esc([name, m.section, m.room, m.start + "–" + m.end].filter(Boolean).join(" · "))}" style="top:calc(${(minutes(m.start) - first * 60) / 60} * var(--slot) + 2px);height:calc(${h / 60} * var(--slot) - 4px);min-height:19px;left:calc(${(100 * m.lane) / m.columns}% + 3px);width:calc(${100 / m.columns}% - 6px)"><b>${esc(name)}</b><span>${esc(detail)}</span>${!m.task && h >= 60 ? `<span>${esc(m.room)}</span>` : ""}</button>`;
+           return `<button class="event ${m.notes?.length ? "marked " + markerStyle(m.notes[0]) : ""} ${m.task ? "personal " + (m.task.done ? "finished" : "") : hue(m.code)} ${h < 60 ? "small" : ""}" data-act="${m.task ? "task" : "meeting"}" data-id="${m.task?.id || m.i}" data-date="${d}" title="${esc([m.notes?.[0]?.excerpt, name, m.section, m.room, m.start + "–" + m.end].filter(Boolean).join(" · "))}" style="top:calc(${(minutes(m.start) - first * 60) / 60} * var(--slot) + 2px);height:calc(${h / 60} * var(--slot) - 4px);min-height:19px;left:calc(${(100 * m.lane) / m.columns}% + 3px);width:calc(${100 / m.columns}% - 6px)"><b>${esc(name)}</b>${badge(m.notes || [])}<span>${esc(detail)}</span>${!m.task && h >= (m.notes?.length ? 90 : 60) ? `<span>${esc(m.room)}</span>` : ""}</button>`;
          })
          .join(
            "",
@@ -873,7 +1050,7 @@ function footer() {
 function agendaItem(m) {
   if (m.task)
     return `<button data-act="task" data-id="${m.task.id}" class="agendaItem personal ${m.task.done ? "finished" : ""}"><b>${m.start} – ${m.end}</b> ${esc(m.task.title)}</button>`;
-  return `<button data-act="meeting" data-id="${m.i}" class="agendaItem ${hue(m.code)}"><b>${m.start} – ${m.end}</b> ${esc([m.code, m.section, m.room].join(" · "))}</button>`;
+  return `<button data-act="meeting" data-id="${m.i}" data-date="${m.dayKey}" class="agendaItem ${hue(m.code)}">${badge(m.notes || [])}<b>${m.start} – ${m.end}</b> ${esc([m.code, m.section, m.room].join(" · "))}</button>`;
 }
 function taskRow(t, compact = false) {
   const d = dueDay(t),
@@ -1001,7 +1178,7 @@ function schoolStatus() {
  ${s.canvas ? button("disconnect", "", "Disconnect", "outline", "canvas") : s.canCanvas ? button("connect", "", "Connect Quercus / Canvas", "primary", "canvas") : ""}
  </div>
  ${action ? "<p>Developer testing only · Your own Quercus account.</p>" : !s.canvas && !s.canCanvas ? "<p>Use the private calendar feed below. Full API access needs a school-approved OAuth key.</p>" : ""}
- </section>`;
+ ${markerSettings()}</section>`;
 }
 
 function developerForm() {
@@ -1009,7 +1186,7 @@ function developerForm() {
   modal(
     "Quercus · Developer test",
     `<form id="quercusTest" autocomplete="off">
- <p>For your own local testing only. The connection checks your account, then reads courses, assignments and submissions from <b>q.utoronto.ca</b>.</p>
+ <p>For your own local testing only. The connection checks your account and reads courses, assignments and submissions from <b>q.utoronto.ca</b>. Calendar notes also use announcements, modules and pages. You can turn these off in Settings.</p>
  <label>Personal access token<input name="token" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="2048" required placeholder="Private test credential"></label>
  <label>Expiration date and time · ${esc(s.zone)}<input name="expires" type="datetime-local" required min="${local(Date.now() / 1000 + 60)}" max="${local(Date.now() / 1000 + 30 * 86400)}"></label>
  <small>Match the expiry in Quercus, converted to this time zone. The field sets local reminders only.</small>
@@ -1585,11 +1762,35 @@ async function act(b) {
     return taskForm();
   }
   if (a === "task") return taskForm(t);
+  if (a === "notices") return showNotices(id);
+  if (a === "notice") {
+    const n = notices().find((n) => n.id === id);
+    return n ? noticeDetail(n) : showNotices();
+  }
+  if (a === "noticeJump") {
+    selected = id;
+    view = "calendar";
+    dialog.close();
+    render();
+    $(".calTitle").scrollIntoView({ block: "start" });
+    return;
+  }
+  if (a === "noticePref" || a === "hideNotice") {
+    await api(
+      "course-updates",
+      a === "hideNotice" ? { action: "hide", marker: id } : { action: id },
+    );
+    await refresh();
+    if (a === "noticePref") return settings();
+    dialog.close();
+    return toast("Hidden. Restore hidden notes in Settings.");
+  }
   if (a === "meeting") {
     const m = s.term.meetings[id];
+    const notes = classNotes(b.dataset.date, Number(id));
     return modal(
       m.code,
-      `<h3>${esc(m.section)}</h3><p>${days[m.day]} · ${m.start} – ${m.end}</p><p>${esc(m.room)} · ${["", "Weekly", "Weeks 1, 3…", "Weeks 2, 4…"][m.repeat]}</p><div class="row wrap">${s.courses.some((c) => c.name === m.code) ? button("goAssignment", "plus", "Add assignment", "primary", m.code) : ""}${button("editOne", "edit", "Edit timetable", "outline", id)}</div>`,
+      `<h3>${esc(m.section)}</h3><p>${days[m.day]} · ${m.start} – ${m.end}</p><p>${esc(m.room)} · ${["", "Weekly", "Weeks 1, 3…", "Weeks 2, 4…"][m.repeat]}</p>${notes.length ? "<h3>Course updates</h3>" + notes.map(noticeRow).join("") : ""}<div class="row wrap">${s.courses.some((c) => c.name === m.code) ? button("goAssignment", "plus", "Add assignment", "primary", m.code) : ""}${button("editOne", "edit", "Edit timetable", "outline", id)}</div>`,
     );
   }
   if (a === "editOne") return editor(null, Number(id));
@@ -1597,7 +1798,7 @@ async function act(b) {
     selected = id;
     modal(
       pretty(id, { weekday: "long", month: "long", day: "numeric" }),
-      `<h3>Schedule</h3>${schedule(id).map(agendaItem).join("") || "<p>No events scheduled</p>"}<h3>Due</h3>${
+      `${dayNotes(id).map(noticeRow).join("")}<h3>Schedule</h3>${schedule(id).map(agendaItem).join("") || "<p>No events scheduled</p>"}<h3>Due</h3>${
         open()
           .filter((t) => dueDay(t) === id)
           .map((t) => taskRow(t))
@@ -1788,6 +1989,17 @@ document.addEventListener("submit", async (e) => {
   const b = e.submitter;
   if (b) b.disabled = true;
   try {
+    if (f.id === "noticeTask") {
+      const n = notices().find((n) => n.id === f.dataset.marker);
+      if (!n) throw Error("This note changed. Reopen the calendar.");
+      const week = monday(n.day || selected);
+      await api("tasks", { title: fields.title, course: n.course, week });
+      selected = week;
+      view = "calendar";
+      dialog.close();
+      await refresh();
+      return toast("Added to weekly to-do. Edit the task to set a deadline.");
+    }
     if (f.id === "appleForm") {
       await api("mail/apple", fields);
       await refresh();

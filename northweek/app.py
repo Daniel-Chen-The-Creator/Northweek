@@ -16,7 +16,7 @@ from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
 from . import connections as conn
-from . import planner
+from . import planner, updates
 from .store import ROOT, db, milliseconds, reconcile, reminders, stop_interval
 from .timetable import Model, T, Term, export, parse_csv, parse_pdf
 
@@ -32,7 +32,16 @@ def now():
     return int(time.time())
 
 
-def sync():
+def apply_course_sync(s, rows, source):
+    previous = s.get("canvasCourses", [])
+    reconcile(s, rows, source, now())
+    if {c["id"]: c["code"] for c in previous} != {
+        c["id"]: c["code"] for c in s.get("canvasCourses", [])
+    }:
+        updates.reset(s)
+
+
+def sync(force_updates=False):
     if not sync_lock.acquire(False):
         return
     try:
@@ -47,7 +56,9 @@ def sync():
             rows = conn.pull(source, zone, feed)
             with db() as s:
                 if conn.source_id(s) == source:
-                    reconcile(s, rows, source, now())
+                    apply_course_sync(s, rows, source)
+                    if updates.enabled(s):
+                        updates.request(force_updates)
         except Exception as exc:
             status = (
                 exc.response.status_code
@@ -143,11 +154,15 @@ async def lifespan(app):
             clear_remote(s)
     stop = threading.Event()
     job = threading.Thread(target=worker, args=(stop,), daemon=True)
+    scanner = threading.Thread(target=updates.worker, args=(stop,), daemon=True)
+    scanner.start()
     job.start()
     yield
     stop.set()
     wake.set()
+    updates.request()
     job.join(timeout=2)
+    scanner.join(timeout=2)
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -208,6 +223,7 @@ def state():
             ),
             canvas="canvas" in s["auth"],
             developer=developer_state(s),
+            courseUpdates=updates.public(s),
             syncedCourses=len(s.get("canvasCourses", [])),
             feed=bool(conn.FEED or s.get("calendarUrl")),
             customFeed=bool(s.get("calendarUrl")),
@@ -253,6 +269,9 @@ def term(data: Term):
         if s["term"]:
             periods.append({k: s["term"][k] for k in ("start", "end", "name")})
         s["term"] = data.model_dump(mode="json")
+        updates.reset(s)
+        if updates.enabled(s):
+            updates.request(True)
         periods[:] = [
             d
             for d in periods
@@ -280,7 +299,11 @@ def change(data: Zone):
     if data.zone not in available_timezones():
         raise HTTPException(422, "Invalid time zone")
     with db() as s:
-        s["zone"] = data.zone
+        if s["zone"] != data.zone:
+            s["zone"] = data.zone
+            updates.reset(s)
+            if updates.enabled(s):
+                updates.request(True)
     return True
 
 
@@ -629,7 +652,7 @@ def dev_connect(value, expires, remember):
                         for k, v in s["sent"].items()
                         if not k.startswith("quercus-access:")
                     }
-                    reconcile(s, rows, conn.source_id(s), now())
+                    apply_course_sync(s, rows, conn.source_id(s))
                     conn.hold_dev(auth, value)
                     conn.forget_dev(old)
             except HTTPException:
@@ -643,6 +666,7 @@ def dev_connect(value, expires, remember):
                     409,
                     "Could not save the connection. Check local storage or unlock Keychain.",
                 ) from None
+        updates.request(True)
         return dict(courses=len(rows.courses), assignments=len(rows))
     finally:
         sync_lock.release()
@@ -696,7 +720,32 @@ def feed(data: Feed):
 
 @app.post("/api/sync")
 def manual_sync():
-    sync()
+    sync(force_updates=True)
+    return True
+
+
+class UpdateAction(Model):
+    action: Literal["on", "off", "hide", "restore"]
+    marker: str = Field(default="", max_length=24)
+
+
+@app.post("/api/course-updates")
+def update_preferences(data: UpdateAction):
+    with db() as s:
+        info = updates.public(s)
+        if not info or not info["allowed"]:
+            raise HTTPException(409, "Course updates require Canvas access.")
+        if data.action == "hide":
+            if data.marker not in {m["id"] for m in info["markers"]}:
+                raise HTTPException(409, "This notice changed. Reopen the calendar.")
+            s["hiddenNotices"] = [*s.get("hiddenNotices", []), data.marker][-1000:]
+        elif data.action == "restore":
+            s.pop("hiddenNotices", None)
+        else:
+            updates.reset(s)
+            s["showUpdates"] = data.action == "on"
+            if s["showUpdates"]:
+                updates.request(True)
     return True
 
 
@@ -918,6 +967,8 @@ def callback(
                         raise ValueError("Active Canvas connection changed")
                     elif s["auth"].get("canvas", {}).get("user") != auth.get("user"):
                         clear_remote(s)
+                    if provider == "canvas":
+                        updates.reset(s)
                     s["auth"][provider] = auth
                 wake.set()
                 target = "/#connected"
@@ -929,6 +980,9 @@ def callback(
 
 
 def clear_remote(s):
+    updates.reset(s)
+    s.pop("showUpdates", None)
+    s.pop("noticeRetry", None)
     s.update(
         tasks={k: t for k, t in s["tasks"].items() if t["source"] == "local"},
         lastSync=0,
