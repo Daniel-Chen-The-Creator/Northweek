@@ -273,3 +273,165 @@ class API(unittest.TestCase):
             self.assertEqual(
                 self.client.get("/api/state", headers=headers).status_code, 403
             )
+
+    def snapshot(self):
+        return self.client.get("/api/state").json()
+
+    def focus(self, action, status=200, **body):
+        body.setdefault("version", self.snapshot()["focus"]["version"])
+        res = self.client.post("/api/focus/" + action, json=body)
+        self.assertEqual(res.status_code, status)
+        return self.snapshot()["focus"]
+
+    def test_blank_and_weekly(self):
+        self.assertEqual(self.snapshot()["tasks"], {})
+        self.client.post("/api/tasks", json=dict(title="First", week="2027-01-10"))
+        self.assertEqual(
+            next(iter(self.snapshot()["tasks"].values()))["week"], "2027-01-04"
+        )
+
+    def test_focus(self):
+        self.client.post("/api/tasks", json=dict(title="Review"))
+        key = next(iter(self.snapshot()["tasks"]))
+        with patch.object(server, "milliseconds", return_value=10000):
+            first = self.focus("start", task=key)
+        self.assertEqual(first["active"]["task"], key)
+        self.focus("start", 409)
+        self.focus("pause", 409, version=0)
+        with patch.object(store, "milliseconds", return_value=14000):
+            paused = self.focus("pause")
+        self.assertIsNone(paused["active"]["since"])
+        self.assertEqual(paused["history"][0]["duration"], 4000)
+        with patch.object(server, "milliseconds", return_value=22000):
+            self.focus("resume")
+        with patch.object(store, "milliseconds", return_value=24000):
+            ended = self.focus("finish")
+        self.assertIsNone(ended["active"])
+        self.assertEqual([x["duration"] for x in ended["history"]], [2000, 4000])
+        rid = ended["history"][0]["id"]
+        changed = self.focus("edit", record=rid, duration=3000)
+        self.assertEqual(changed["history"][0]["duration"], 3000)
+        self.assertEqual(len(self.focus("delete", record=rid)["history"]), 1)
+        self.focus("delete", 404, record=rid)
+        self.assertEqual(self.focus("start")["active"]["task"], "")
+        self.focus("finish")
+
+    def test_close_timer_with_task(self):
+        self.client.post("/api/tasks", json=dict(title="Read"))
+        key = next(iter(self.snapshot()["tasks"]))
+        for action in ("done", "delete"):
+            self.focus("start", task=key)
+            self.client.post(f"/api/tasks/{key}/{action}")
+            self.assertIsNone(self.snapshot()["focus"]["active"])
+            self.focus("start", 409, task=key)
+            if action == "done":
+                self.client.post(f"/api/tasks/{key}/open")
+
+    def test_scheduled_task(self):
+        block = dict(day="2027-01-10", start="16:15", end="17:30")
+
+        def save(**changes):
+            return self.client.post(
+                "/api/tasks", json={"title": "Study", "block": {**block, **changes}}
+            ).status_code
+
+        self.assertEqual(save(end="15:00"), 422)
+        self.assertEqual(save(day="2027-03-14", start="02:30"), 422)
+        self.assertEqual(save(), 200)
+        events = Calendar.from_ical(self.client.get("/api/export").content).walk(
+            "VEVENT"
+        )
+        self.assertEqual(len(events), 1)
+        self.assertEqual(
+            (events[0].decoded("dtend") - events[0].decoded("dtstart")).seconds, 4500
+        )
+
+    def test_identity_flow(self):
+        from urllib.parse import parse_qs, urlparse
+
+        def login():
+            url = self.client.post("/api/login/chatgpt").json()["url"]
+            return {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+
+        params = login()
+        self.assertEqual(params["client_id"], "dynamic_agent_client")
+        self.assertEqual(params["code_challenge_method"], "S256")
+        self.assertNotIn("client_secret", params)
+
+        def callback(state, **kwargs):
+            return self.client.get(
+                "/auth/callback",
+                params=dict(state=state, code="synthetic", **kwargs),
+                follow_redirects=False,
+            ).headers["location"]
+
+        with (
+            patch.object(c.httpx, "Client") as client,
+            patch.object(c.KEYS, "get_signing_key_from_jwt"),
+            patch.object(c.jwt, "decode") as decode,
+        ):
+            client.return_value.__enter__.return_value.post.return_value.raise_for_status.return_value.json.return_value = {
+                "id_token": "fake-private-id"
+            }
+            self.assertEqual(callback("wrong"), "/#failed")
+            self.assertEqual(callback(params["state"]), "/#failed")
+            decode.assert_not_called()
+            params = login()
+            decode.return_value = dict(sub="user1", nonce="bad-nonce")
+            self.assertEqual(callback(params["state"], client_id="issued"), "/#failed")
+            params = login()
+            decode.return_value = dict(
+                sub="user1", nonce=params["nonce"], email="test@example.org"
+            )
+            self.assertEqual(
+                callback(params["state"], client_id="issued"), "/#connected"
+            )
+            self.assertEqual(decode.call_args.kwargs["audience"], "issued")
+            self.assertEqual(callback(params["state"], client_id="issued"), "/#failed")
+            self.assertEqual(self.snapshot()["identity"]["provider"], "ChatGPT")
+            self.assertNotIn("fake-private-id", str(self.snapshot()))
+            self.client.post("/api/signout")
+            self.assertIsNone(self.snapshot()["identity"])
+            next_params = login()
+            self.assertEqual(next_params["client_id"], "issued")
+            self.assertEqual(
+                params["ext_agent_host_id"], next_params["ext_agent_host_id"]
+            )
+            self.assertEqual(
+                callback(next_params["state"], client_id="other"), "/#failed"
+            )
+
+    def test_google_identity_separate_from_gmail(self):
+        with patch.dict(
+            c.os.environ, {"GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": ""}
+        ):
+            self.assertFalse(self.snapshot()["canGmail"])
+            res = self.client.post(
+                "/api/google-client",
+                json=dict(
+                    client_id="example.apps.googleusercontent.com",
+                    client_secret="synthetic-private",
+                ),
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertNotIn("synthetic-private", str(self.snapshot()))
+            url = self.client.post("/api/login/google").json()["url"]
+            self.assertNotIn("gmail.send", url)
+            state = server.attempts["google"][0]
+            with patch.object(c.httpx, "Client") as mock:
+                client = mock.return_value.__enter__.return_value
+                client.post.return_value.raise_for_status.return_value.json.return_value = {
+                    "access_token": "example-token"
+                }
+                client.get.return_value.raise_for_status.return_value.json.return_value = {
+                    "email": "tester@example.org",
+                    "email_verified": True,
+                    "sub": "abc",
+                }
+                self.client.get(
+                    "/callback/google",
+                    params={"state": state, "code": "example"},
+                    follow_redirects=False,
+                )
+            self.assertEqual(self.snapshot()["identity"]["provider"], "Google")
+            self.assertIsNone(self.snapshot()["gmail"])
