@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en-CA">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Northweek · Student planner</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header>
+      <div class="shell bar">
+        <div class="brand">
+          <img src="/mark.svg" alt="" width="34" height="34" />Northweek
+        </div>
+        <nav id="nav" aria-label="Workspace"></nav>
+        <div id="tools" class="row"></div>
+      </div>
+    </header>
+    <main class="shell">
+      <div id="banner"></div>
+      <div id="top"></div>
+      <div class="layout">
+        <section id="content" aria-label="Planner"></section>
+        <aside>
+          <div id="side"></div>
+          <section id="timer"></section>
+        </aside>
+      </div>
+    </main>
+    <dialog id="dialog"></dialog>
+    <div id="toast" role="status"></div>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

@@ -1,0 +1,131 @@
+"""Single-user snapshot. Each edit, including its notification outbox, commits atomically."""
+
+import json
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env", interpolate=False)
+HOME = Path(os.getenv("NORTHWEEK_HOME") or Path.home() / ".northweek").expanduser()
+HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def fresh():
+    return dict(
+        term=None,
+        zone="America/Toronto",
+        tasks={},
+        alerts=[],
+        auth={},
+        sent={},
+        baseline="",
+        lastSync=0,
+        error="",
+        mailError="",
+        pending=[],
+        revision=0,
+    )
+
+
+@contextmanager
+def db():
+    con = sqlite3.connect(HOME / "planner.sqlite3", timeout=10)
+    try:
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS planner(id INTEGER PRIMARY KEY, data TEXT NOT NULL)"
+        )
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute("SELECT data FROM planner WHERE id=1").fetchone()
+        s = json.loads(row[0]) if row else fresh()
+        old = json.dumps(s)
+        yield s
+        if old != json.dumps(s):
+            s["revision"] += 1
+            con.execute("INSERT OR REPLACE INTO planner VALUES(1,?)", (json.dumps(s),))
+        con.commit()
+    finally:
+        con.close()
+
+
+def notify(s, t, kind, now):
+    key = f"{t['id']}:{kind}:{t['due']}"
+    if key in s["sent"]:
+        return
+    s["sent"][key] = now
+    a = dict(
+        key=key,
+        task=t["id"],
+        title=t["title"],
+        course=t["course"],
+        due=t["due"],
+        kind=kind,
+        at=now,
+        read=False,
+    )
+    s["alerts"].insert(0, a)
+    del s["alerts"][150:]
+    if "gmail" in s["auth"]:
+        s["pending"].append(a)
+
+
+def reconcile(s, rows, source, now):
+    # Only replace after a full, successful traversal of all pages.
+    first = s["baseline"] != source
+    old = s["tasks"]
+    keep = {k: v for k, v in old.items() if v["source"] == "local"}
+    for t in rows:
+        prior = old.get(t["id"]) if not first else None
+        t["checked"] = bool(prior and prior["checked"])
+        t["done"] = t["checked"] or t["submitted"]
+        keep[t["id"]] = t
+        if t["done"] or first:
+            continue
+        if not prior:
+            notify(s, t, "New item", now)
+        elif prior["due"] != t["due"]:
+            notify(s, t, "Deadline changed", now)
+    s.update(tasks=keep, lastSync=now, error="", baseline=source)
+    reminders(s, now)
+
+
+def reminders(s, now=None):
+    now = now or int(time.time())
+    for t in s["tasks"].values():
+        if t["done"] or not t["due"]:
+            continue
+        if 0 < t["due"] - now <= 72 * 3600:
+            notify(s, t, "Due within 72 hours", now)
+
+    # Drop stale, completed and superseded mail before sending or retrying.
+    def active(a):
+        t = s["tasks"].get(a["task"])
+        return (
+            t
+            and not t["done"]
+            and t["due"] == a["due"]
+            and (not t["due"] or t["due"] > now)
+            and now - a["at"] < 86400
+        )
+
+    s["pending"] = [a for a in s["pending"] if active(a)]
+
+
+def digest(items, zone):
+    lines = []
+    for a in items:
+        when = (
+            datetime.fromtimestamp(a["due"], ZoneInfo(zone)).strftime(
+                "%a %d %b, %H:%M %Z"
+            )
+            if a["due"]
+            else "No due date"
+        )
+        lines.append(f"{a['kind']} · {a['course']}\n{a['title']}\n{when}")
+    return "\n\n".join(lines)

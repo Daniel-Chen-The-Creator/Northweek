@@ -1,0 +1,424 @@
+import secrets
+import threading
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo, available_timezones
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import Field
+from starlette.concurrency import run_in_threadpool
+
+from . import connections as conn
+from . import planner
+from .store import ROOT, db, reconcile, reminders
+from .timetable import Model, Term, export, parse_csv, parse_pdf
+
+sync_lock = threading.Lock()
+mail_lock = threading.Lock()
+wake = threading.Event()
+flows = {}
+Provider = Literal["gmail", "canvas"]
+
+
+def now():
+    return int(time.time())
+
+
+def sync():
+    if not sync_lock.acquire(False):
+        return
+    try:
+        with db() as s:
+            source = conn.source_id(s)
+            zone = s["zone"]
+            feed = s.get("calendarUrl") or conn.FEED
+        if not source:
+            return
+        try:
+            rows = conn.pull(source, zone, feed)
+            with db() as s:
+                if conn.source_id(s) == source:
+                    reconcile(s, rows, source, now())
+        except Exception as exc:
+            status = (
+                exc.response.status_code
+                if isinstance(exc, httpx.HTTPStatusError)
+                else None
+            )
+            with db() as s:
+                s["error"] = (
+                    "Sync failed. Previous tasks kept. "
+                    + (f"HTTP {status}. " if status else "")
+                    + "Check your connection or reconnect in Settings."
+                )
+    finally:
+        sync_lock.release()
+
+
+def send_pending():
+    with mail_lock:
+        with db() as s:
+            reminders(s)
+            rows = s["pending"][:40]
+            zone = s["zone"]
+        if not rows:
+            with db() as s:
+                s["mailError"] = ""
+            return
+        try:
+            conn.mail(rows, zone)
+        except Exception:
+            with db() as s:
+                s["mailError"] = (
+                    "Gmail delivery failed. Retrying. Reconnect if this persists."
+                )
+        else:
+            with db() as s:
+                s["pending"] = [a for a in s["pending"] if a not in rows]
+                s["mailError"] = ""
+
+
+def worker(stop):
+    next_sync = next_mail = failures = 0
+    while not stop.is_set():
+        try:
+            if now() >= next_sync:
+                sync()
+                with db() as s:
+                    failures = min(5, failures + 1) if s["error"] else 0
+                    next_sync = now() + conn.POLL * (2**failures)
+            with db() as s:
+                reminders(s)
+            if now() >= next_mail:
+                send_pending()
+                with db() as s:
+                    next_mail = now() + (120 if s["mailError"] else 10)
+        except Exception:
+            print(
+                "Background check failed. Check local database permissions.", flush=True
+            )
+        if wake.wait(10):
+            next_sync = 0
+        wake.clear()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    with db() as s:
+        if s["auth"].get("canvas", {}).get("host", conn.CANVAS) != conn.CANVAS:
+            s["auth"].pop("canvas", None)
+        if s.get("calendarUrl") and not s["calendarUrl"].startswith(conn.CANVAS + "/"):
+            s.pop("calendarUrl")
+        if s["baseline"] and conn.source_id(s) != s["baseline"]:
+            clear_remote(s)
+    stop = threading.Event()
+    job = threading.Thread(target=worker, args=(stop,), daemon=True)
+    job.start()
+    yield
+    stop.set()
+    wake.set()
+    job.join(timeout=2)
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    h = request.headers
+    if h.get("host") != "127.0.0.1:8765":
+        return Response(status_code=403)
+    if request.url.path.startswith("/api/"):
+        if h.get("x-northweek") != "1" or h.get("origin", conn.ORIGIN) != conn.ORIGIN:
+            return Response(status_code=403)
+    if request.method == "POST":
+        length = h.get("content-length", "")
+        if not length.isdigit() or int(length) > 6_000_000 or "transfer-encoding" in h:
+            return Response(status_code=413)
+    res = await call_next(request)
+    res.headers.update(
+        {
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        }
+    )
+    return res
+
+
+@app.get("/api/state")
+def state():
+    with db() as s:
+        public = {
+            k: s[k]
+            for k in (
+                "term",
+                "tasks",
+                "zone",
+                "alerts",
+                "lastSync",
+                "error",
+                "mailError",
+                "revision",
+            )
+        }
+        return dict(
+            **public,
+            gmail=s["auth"].get("gmail", {}).get("email"),
+            canvas="canvas" in s["auth"],
+            feed=bool(conn.FEED or s.get("calendarUrl")),
+            customFeed=bool(s.get("calendarUrl")),
+            canvasHost=conn.CANVAS,
+            canCanvas=conn.enabled("canvas"),
+            canGmail=conn.enabled("gmail"),
+            poll=conn.POLL,
+            codex=planner.available(),
+            syncing=sync_lock.locked(),
+        )
+
+
+@app.post("/api/preview/{kind}")
+async def preview(request: Request, kind: Literal["pdf", "csv"]):
+    raw = await request.body()
+    try:
+        if kind == "pdf" and not raw.startswith(b"%PDF-"):
+            raise ValueError()
+        return await run_in_threadpool(parse_pdf if kind == "pdf" else parse_csv, raw)
+    except Exception:
+        raise HTTPException(
+            422,
+            "Could not read this file. Use a text-based ACORN weekly PDF or the CSV template. Import one term at a time.",
+        ) from None
+
+
+@app.get("/template.csv")
+def template():
+    return Response(
+        (ROOT / "examples/timetable.csv").read_bytes(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=timetable.csv"},
+    )
+
+
+@app.post("/api/term")
+def term(data: Term):
+    with db() as s:
+        s["term"] = data.model_dump(mode="json")
+    return True
+
+
+@app.get("/api/export")
+def ics():
+    with db() as s:
+        data = export(s)
+    return Response(data, media_type="text/calendar")
+
+
+class Zone(Model):
+    zone: str
+
+
+@app.post("/api/zone")
+def change(data: Zone):
+    if data.zone not in available_timezones():
+        raise HTTPException(422, "Invalid time zone")
+    with db() as s:
+        s["zone"] = data.zone
+    return True
+
+
+class Task(Model):
+    title: str = Field(min_length=1, max_length=200)
+    course: str = Field(default="Personal", max_length=60)
+    due: datetime | None = None
+
+
+def save(data, id=None):
+    with db() as s:
+        if id and s["tasks"].get(id, {}).get("source") != "local":
+            raise HTTPException(404, "Unknown personal task")
+        key = id or secrets.token_hex(12)
+        old = s["tasks"].get(key, {})
+        due = data.due
+        if due:
+            zone = ZoneInfo(s["zone"])
+            if due.tzinfo is None:
+                due = due.replace(tzinfo=zone)
+                if datetime.fromtimestamp(due.timestamp(), zone) != due:
+                    raise HTTPException(422, "Time skipped by daylight saving")
+            if not 1970 < due.year < 2100:
+                raise HTTPException(422, "Check the year")
+        s["tasks"][key] = dict(
+            id=key,
+            title=data.title,
+            course=data.course or "Personal",
+            due=int(due.timestamp()) if due else None,
+            source="local",
+            url="",
+            checked=old.get("checked", False),
+            done=old.get("done", False),
+            submitted=False,
+        )
+        reminders(s)
+    return True
+
+
+@app.post("/api/tasks")
+def create(data: Task):
+    return save(data)
+
+
+@app.post("/api/tasks/{id}")
+def edit(data: Task, id: str):
+    return save(data, id)
+
+
+@app.post("/api/tasks/{id}/{action}")
+def update(id: str, action: Literal["done", "open", "delete"]):
+    with db() as s:
+        t = s["tasks"].get(id)
+        if not t:
+            raise HTTPException(404, "Task missing")
+        if action == "delete":
+            if t["source"] != "local":
+                raise HTTPException(403, "Read-only")
+            del s["tasks"][id]
+        else:
+            t["checked"] = action == "done"
+            t["done"] = t["checked"] or t["submitted"]
+        reminders(s)
+    return True
+
+
+@app.post("/api/read")
+def read():
+    with db() as s:
+        for a in s["alerts"]:
+            a["read"] = True
+    return True
+
+
+class Feed(Model):
+    url: str = Field(max_length=4096)
+
+
+@app.post("/api/feed")
+def feed(data: Feed):
+    try:
+        url = conn.checked_feed(data.url) if data.url else ""
+    except ValueError:
+        raise HTTPException(
+            422,
+            "Use a private .ics link from the configured Canvas host. Other trusted feeds go in .env.",
+        ) from None
+    with db() as s:
+        if "canvas" in s["auth"]:
+            raise HTTPException(409, "Disconnect Canvas first.")
+        s["calendarUrl"] = url
+        if conn.source_id(s) != s["baseline"]:
+            clear_remote(s)
+    wake.set()
+    return True
+
+
+@app.post("/api/sync")
+def manual_sync():
+    sync()
+    return True
+
+
+@app.post("/api/connect/{provider}")
+def connect(provider: Provider):
+    if not conn.enabled(provider):
+        raise HTTPException(400, "Configure OAuth in .env first.")
+    key = secrets.token_urlsafe(32)
+    flows[provider] = (key, now() + 600)
+    res = JSONResponse({"url": conn.authorize(provider, key)})
+    res.set_cookie("nw_" + provider, key, httponly=True, max_age=600, samesite="lax")
+    return res
+
+
+@app.get("/callback/{provider}")
+def callback(request: Request, provider: Provider, state: str = "", code: str = ""):
+    saved = flows.get(provider)
+    if (
+        not saved
+        or saved[1] < now()
+        or saved[0] != state
+        or request.cookies.get("nw_" + provider) != state
+        or not code
+    ):
+        return RedirectResponse("/#failed")
+    flows.pop(provider, None)
+    try:
+        auth = conn.exchange(
+            provider,
+            grant_type="authorization_code",
+            code=code,
+            redirect_uri=f"{conn.ORIGIN}/callback/{provider}",
+        )
+        with mail_lock, db() as s:
+            if provider == "gmail":
+                s.update(pending=[], mailError="")
+            elif s["auth"].get("canvas", {}).get("user") != auth.get("user"):
+                clear_remote(s)
+            s["auth"][provider] = auth
+        wake.set()
+        return RedirectResponse("/#connected")
+    except Exception:
+        return RedirectResponse("/#failed")
+
+
+def clear_remote(s):
+    s.update(
+        tasks={k: t for k, t in s["tasks"].items() if t["source"] == "local"},
+        lastSync=0,
+        baseline="",
+        error="",
+    )
+    s["alerts"] = [a for a in s["alerts"] if a["task"] in s["tasks"]]
+    s["sent"] = {k: v for k, v in s["sent"].items() if k.split(":")[0] in s["tasks"]}
+    reminders(s)
+
+
+@app.post("/api/disconnect/{provider}")
+def disconnect(provider: Provider):
+    with mail_lock, db() as s:
+        s["auth"].pop(provider, None)
+        if provider == "gmail":
+            s.update(pending=[], mailError="")
+        else:
+            clear_remote(s)
+    wake.set()
+    return True
+
+
+class Plan(Model):
+    minutes: int = Field(ge=25, le=480)
+
+
+@app.post("/api/plan")
+def plan(data: Plan):
+    if not planner.busy.acquire(False):
+        raise HTTPException(409, "Plan in progress")
+    try:
+        with db() as s:
+            snapshot = s
+        return planner.study(snapshot, data.minutes)
+    except Exception:
+        raise HTTPException(
+            400,
+            "No plan returned. Check open tasks, install the latest Codex CLI and run codex login with ChatGPT, or copy the prompt below.",
+        ) from None
+    finally:
+        planner.busy.release()
+
+
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True))

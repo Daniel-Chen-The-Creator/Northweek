@@ -1,0 +1,62 @@
+# Northweek 中文上手指南
+
+这是一个单人、本地部署的大学学习网站。界面采用英文，默认多伦多时区。第一次运行需要联网安装依赖。课程、手动任务、周历和专注计时器都可以离线用。
+
+## 在 Mac 上开始
+
+1. 安装 [Python 3.12](https://www.python.org/downloads/)，也支持 3.11 和 3.13。将压缩包解压，把 Northweek 文件夹放到固定位置。
+2. 在终端输入 `cd `，留一个空格，将 Northweek 文件夹拖入终端，按回车。再运行 `sh start.sh`。
+3. 打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。请使用这个完整地址。右上角齿轮可以切换校园时区。
+4. 第一次打开会看到示范数据。点 **Import** 直接导入自己的 PDF，或选 **Start empty**。再次启动仍用 `sh start.sh`。在终端按 Control+C 停止。
+
+Windows 用户可安装带 Python Launcher 的 Python，运行 `start.cmd`。Linux 用户可使用与 Mac 相同的启动命令。
+
+## 导入课表
+
+在 ACORN 的 Timetable & Exams 页面打印每周课表并保存 PDF。一次导入一个学期，使用可选中文字、带英文星期标题的课表，文件不超过 6 MB 和 8 页。扫描图、单独考试安排、其他学校的 PDF 和特别复杂的重叠排版可能识别不全。其他学校可下载 CSV 模板或手动填写。
+
+- 导入后先核对课程、班号、教室和时间。自动填写的学期日期仅为月份范围，请按学院校历填写第一天和最后一天。
+- **Week 1** 从第一天所在周的周一算起。隔周实验课必须按课程大纲选 **Weeks 1, 3…** 或 **Weeks 2, 4…**。遇到 Reading Week 和节假日，在 **No classes on** 输入用英文逗号分隔的日期。跳过日期不会改变单双周顺序。
+- 点 **Save timetable** 保存。点击某一天的日期查看课程和当天截止任务。点击课程可以修改。**Agenda** 适合小屏浏览。
+- 网站只保留一份当前课表。换学期前可以用 **Export .ics** 导出上课安排和有日期的未完成任务。它是一次性快照，重复导入其他日历可能产生重复事件。
+
+## 连接 Quercus
+
+**最容易的路径**是在 Quercus 的 **Calendar → Calendar Feed** 复制私人订阅链接，打开本网站右上角 **Settings → Private calendar feed**，粘贴后点击 **Connect calendar feed**。链接相当于密码，不要发到 GitHub 或贴进聊天。
+
+订阅模式把日历事件的开始时间当作任务时间，全天事件按当天 23:59 处理。可能包含普通活动，不能判断是否提交，也无法覆盖未写截止时间的作业或循环规则事件。请以学校系统为准。
+
+**完整 API 模式**需要学校批准的 Canvas OAuth Developer Key，且学校允许本机回调。将 `.env.example` 复制成 `.env`，填写 `CANVAS_CLIENT_ID` 和 `CANVAS_CLIENT_SECRET`，按英文 README 中的回调地址和两个只读权限配置，重启后点击 **Connect Quercus / Canvas**。其他学校修改 `CANVAS_BASE`。非 Canvas 学校可尝试在 `CALENDAR_FEED` 填入可信的 HTTPS 直连日历地址。API、界面订阅、配置文件订阅按上述顺序优先使用一种。
+
+## 提醒和 Gmail
+
+首次同步会建立现有作业清单，以后发现新增任务或截止日期变化时提醒。距离截止不超过 72 小时且仍未完成的任务会触发一次提醒。首次导入或恢复运行时也会检查。点击铃铛查看记录。浏览器通知在 Settings → Desktop alerts 开启，需要页面保持打开。
+
+默认每轮同步完成后等 60 秒再次检查，页面约每 15 秒刷新。学校缓存、网络、休眠和接口故障都会造成延迟，无法保证发布同秒送达。保留 Quercus 自带通知，别关闭重要课程的官方提醒。
+
+Gmail 是可选的本人邮件提醒通道，不读收件箱。配置流程如下。
+
+1. 前往 [Google Cloud](https://console.cloud.google.com/) 创建自己的项目，启用 Gmail API，设置 OAuth 同意屏幕。测试模式下把自己的邮箱加入测试用户。
+2. 创建 Web application 类型的 OAuth 客户端，回调地址精确填写 `http://127.0.0.1:8765/callback/gmail`。
+3. 如果还没有 `.env`，在项目目录运行 `cp .env.example .env`。用编辑器填入 `GOOGLE_CLIENT_ID` 和 `GOOGLE_CLIENT_SECRET`，保存并重启。在 **Settings → Connect Gmail** 授权。测试授权过期时重新连接。
+4. 新建一个明天截止的个人任务，检查铃铛和邮箱。关掉网页后只要本机服务仍在运行、电脑保持唤醒，邮件提醒就能继续处理。
+
+Mac 用户可选登录后自启。先把项目放在 `~/Projects/Northweek` 等稳定位置，运行一次 `sh start.sh` 确认成功，然后按 Control+C 停止。运行 `python3 mac_background.py install` 安装当前用户的后台服务。卸载使用 `python3 mac_background.py remove`。移动文件或切回手动启动前先卸载。不要同时运行两个服务。
+
+## 使用自己的 ChatGPT 账号
+
+安装 Node.js 后，在终端执行以下命令。
+
+```sh
+npm install -g @openai/codex
+codex login
+codex login status
+```
+
+选择 **Sign in with ChatGPT**。从能找到 codex 的终端重启网站，在 **Study plan** 里设置每天可学习的分钟数，再点 **Generate plan**。账号需有 Codex 权限，生成会消耗对应额度。网站不需要你的 ChatGPT 密码、Cookie 或 API Key。
+
+生成时发送当前时间、未来七天上课时间段、学习预算和最多 20 项任务的编号及截止时间。姓名、课程名、作业标题和原 PDF 不写入提示词。计划只在当前页面显示，不会自行写入课表。没有 CLI 也可点 **Copy prompt for ChatGPT**，把提示词粘贴到自己的 ChatGPT 对话里。
+
+## 开源前
+
+上传解压后的项目源码即可。原始课表、私人日历链接、`.env`、虚拟环境、导出文件和 `~/.northweek` 中的数据库都不能上传。账户令牌与数据保存在本机 SQLite，未单独加密。仅限可信的个人电脑。更详细的接入限制、排错与数据清除方法见 [README](README.md) 和 [安全说明](SECURITY.md)。
