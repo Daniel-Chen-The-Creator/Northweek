@@ -820,6 +820,108 @@ class API(unittest.TestCase):
         self.assertEqual(res.status_code, status, res.text)
         return res.json()
 
+    def choose(self, key, week="2027-02-03", selected=True, status=200):
+        res = self.client.post(
+            "/api/week-choice", json=dict(task=key, week=week, selected=selected)
+        )
+        self.assertEqual(res.status_code, status, res.text)
+
+    def test_week_choices_survive_same_account_sync(self):
+        key, other = "canvas-12-44", "canvas-12-55"
+        due = int(datetime(2027, 2, 5, 20, tzinfo=timezone.utc).timestamp())
+
+        def sync(source="synthetic", deadline=due):
+            with store.db() as s:
+                store.reconcile(s, [task(key, deadline), task(other)], source, NOW)
+
+        sync()
+        self.assertEqual(self.snapshot()["taskWeeks"], {key: [], other: []})
+        self.assertEqual(self.weekly_plan()["slots"], [])
+        self.focus("start", 409, task=key, week="2027-02-01")
+        self.choose(key)
+        self.choose(key, "2027-02-07")
+        self.assertEqual(self.snapshot()["taskWeeks"][key], ["2027-02-01"])
+        self.assertEqual([b["task"] for b in self.weekly_plan()["slots"]], [key])
+        self.choose(key, "2027-02-08")
+        sync(deadline=due + 86400 * 7)
+        self.assertEqual(
+            self.snapshot()["taskWeeks"][key], ["2027-02-01", "2027-02-08"]
+        )
+        self.assertEqual(
+            [b["task"] for b in self.weekly_plan("2027-02-08")["slots"]], [key]
+        )
+        with patch.object(server, "milliseconds", return_value=NOW * 1000):
+            self.focus("start", task=key, week="2027-02-02")
+        with patch.object(server, "milliseconds", return_value=NOW * 1000 + 60000):
+            recorded = self.focus("finish")
+        before = self.snapshot()
+        self.assertTrue(before["alerts"])
+        with patch.object(server, "now", return_value=NOW):
+            self.choose(key, selected=False)
+        sync(deadline=due + 86400 * 7)
+        after = self.snapshot()
+        self.assertEqual(after["taskWeeks"][key], ["2027-02-08"])
+        self.assertEqual(after["weekPlans"]["2027-02-01"]["slots"], [])
+        self.assertEqual(
+            after["weekPlans"]["2027-02-08"], before["weekPlans"]["2027-02-08"]
+        )
+        self.assertEqual(after["focus"], recorded)
+        self.assertEqual(after["alerts"], before["alerts"])
+        self.assertFalse(after["tasks"][key]["done"])
+        self.focus("start", 409, task=key, week="2027-02-03")
+        sync(source="different-account")
+        self.assertEqual(self.snapshot()["taskWeeks"][key], [])
+
+    def test_week_removal_keeps_booking_and_respects_campus_midnight(self):
+        block = dict(day="2027-02-02", start="11:00", end="12:00")
+        body = dict(title="Project", block=block, due="2027-02-15T02:00:00+00:00")
+        self.client.post("/api/tasks", json=body).raise_for_status()
+        key = next(iter(self.snapshot()["tasks"]))
+        self.assertEqual(
+            self.snapshot()["taskWeeks"][key], ["2027-02-01", "2027-02-08"]
+        )
+        self.choose(key, selected=False)
+        self.client.post(
+            "/api/tasks/" + key, json=dict(body, title="Renamed")
+        ).raise_for_status()
+        state = self.snapshot()
+        self.assertEqual(state["taskWeeks"][key], ["2027-02-08"])
+        self.assertEqual(state["tasks"][key]["block"], block)
+        self.choose(key)
+        self.assertEqual(
+            self.snapshot()["taskWeeks"][key], ["2027-02-01", "2027-02-08"]
+        )
+
+    def test_week_choice_validation_and_elapsed_work(self):
+        key = "canvas-8-22"
+        self.choose(key, status=404)
+        self.choose(key, "2200-01-01", status=422)
+        with store.db() as s:
+            store.reconcile(s, [task(key), task("done", submitted=True)], "mock", NOW)
+        self.choose("done", status=409)
+        self.choose(key)
+        first = self.weekly_plan()
+        self.assertEqual(len(first["slots"]), 1)
+        with patch.object(server, "now", return_value=NOW + 60 * 86400):
+            self.choose(key, selected=False)
+        self.assertEqual(self.snapshot()["weekPlans"]["2027-02-01"], first)
+        self.assertEqual(self.snapshot()["taskWeeks"][key], [])
+
+    def test_removing_one_goal_only_clears_its_own_shortfall(self):
+        for name in ("Read", "Write"):
+            self.client.post(
+                "/api/tasks", json=dict(title=name, week="2027-02-01")
+            ).raise_for_status()
+        key, other = self.snapshot()["tasks"]
+        limits = dict(start="08:00", end="19:00", daily=[0] * 7)
+        self.assertEqual(len(self.weekly_plan(limits=limits)["missing"]), 2)
+        self.choose(key, selected=False)
+        self.assertEqual(
+            self.snapshot()["weekPlans"]["2027-02-01"]["missing"],
+            [dict(task=other, minutes=60)],
+        )
+        self.assertEqual(self.snapshot()["taskWeeks"], {key: [], other: ["2027-02-01"]})
+
     def test_week_saved_locally(self):
         for day in ("2027-02-03", "2027-02-10"):
             self.client.post(
