@@ -1,14 +1,14 @@
-# Northweek
+# Nortivation
 
-**[Download Northweek ZIP](https://github.com/Daniel-Chen-The-Creator/Northweek/archive/refs/heads/main.zip)** · [中文指南](README.zh-CN.md)
+**[Download Nortivation ZIP](https://github.com/Daniel-Chen-The-Creator/Nortivation/archive/refs/heads/main.zip)** · [中文指南](README.zh-CN.md)
 
 A personal, local-first student planner for Canadian campuses. Import a weekly ACORN timetable, see classes Monday through Sunday, and track coursework from Quercus or another Canvas installation.
 
-Northweek runs on one trusted computer with one student profile and one active term. It includes an English web interface, week and agenda views, a deadline strip, local checklists, a task stopwatch with editable study history, calendar export and optional study planning. No hosted backend, analytics, account or JavaScript build step is required for the core planner.
+Nortivation runs on one trusted computer with one student profile and one active term. It includes an English web interface, week and agenda views, a deadline strip, local checklists, a task stopwatch with editable study history, calendar export and optional study planning. No hosted backend, analytics, account or JavaScript build step is required for the core planner.
 
 ## Quick start
 
-Use Python 3.11–3.13 and a current browser. Extract the project to a private, stable folder. Double-click `start.cmd` on Windows or `Northweek.command` on macOS if your copy is executable. If your Mac cannot open the launcher, open Terminal, type `cd ` with a space, drag the extracted folder into Terminal, press Return, then type `sh start.sh`. First launch requires internet access to install Python packages. The browser opens when the local server is ready in an interactive terminal. Use the commands below to start it from the project folder.
+Use Python 3.11–3.13 and a current browser. Extract the project to a private, stable folder. Double-click `start.cmd` on Windows or `Nortivation.command` on macOS if your copy is executable. If your Mac cannot open the launcher, open Terminal, type `cd ` with a space, drag the extracted folder into Terminal, press Return, then type `sh start.sh`. First launch requires internet access to install Python packages. The browser opens when the local server is ready in an interactive terminal. Use the commands below to start it from the project folder.
 
 | System | Command |
 | --- | --- |
@@ -25,6 +25,20 @@ python3 -m venv .venv
 .venv/bin/python run.py
 ```
 
+## Upgrading to Nortivation
+
+Stop the running server before upgrading. For an existing HTTPS clone of this project on the main branch, run these commands from the project folder.
+
+```sh
+git remote set-url origin https://github.com/Daniel-Chen-The-Creator/Nortivation.git
+git pull --ff-only
+sh start.sh
+```
+
+Keep your current folder or use a fresh ZIP in a separate directory. Keep any private `.env` settings on your computer. A new installation uses `~/.nortivation`. When no new database exists, Nortivation opens a previous `~/.northweek/planner.sqlite3` in place. If you configured a different data directory, `NORTIVATION_HOME` takes priority over `NORTHWEEK_HOME`. No databases are combined or moved. Existing Mac Keychain entries continue to work under their previous service name until replaced.
+
+On a Mac with login startup enabled, remove the old job with `python3 mac_background.py remove` before moving folders. After a successful start, stop the foreground process and reinstall the job with `python3 mac_background.py install`. Refresh any open tabs after updating.
+
 ## Your first week
 
 Start with an empty calendar. Existing local data survives an update. To update a Git clone, stop the old server, run `git pull --ff-only` and restart the launcher.
@@ -40,7 +54,7 @@ Select the campus time zone in Settings before importing. The default is Toronto
 
 ## Plan a week on the calendar
 
-1. Use the arrows beside **Weekly to-do** or choose any date under **Study plan → Starting**. The dashboard always shows the Monday–Sunday week containing that date. Click the week number or **Set term** to enter semester dates or jump to a saved term. The week containing the first teaching day is week 1. Reading weeks count. Only the active timetable supplies recurring classes. Northweek remembers earlier term dates when you import a later timetable.
+1. Use the arrows beside **Weekly to-do** or choose any date under **Study plan → Starting**. The dashboard always shows the Monday–Sunday week containing that date. Click the week number or **Set term** to enter semester dates or jump to a saved term. The week containing the first teaching day is week 1. Reading weeks count. Only the active timetable supplies recurring classes. Nortivation remembers earlier term dates when you import a later timetable.
 2. Add a weekly goal or an assignment with a deadline. Click **Generate plan** above the calendar. This runs locally without a sign-in. It schedules open work for the selected week, using deadlines first and priority to break ties. It deducts tracked study time and upcoming fixed blocks. An unscheduled goal without an estimate gets an hour.
 3. **Availability** sets a daily study window and separate limits for Monday through Sunday. Defaults are 08:00–22:00 and two hours a day. Set zero hours for a day off. Sessions last up to 60 minutes with a 15-minute gap before the next generated session. The planner skips classes, fixed tasks and past times. If work cannot fit, review the highlighted tasks, change availability or adjust deadlines.
 4. Select a block to open the task and start its timer. **Regenerate plan** recalculates upcoming blocks for this week. **Availability → Clear upcoming study blocks** keeps your tasks, fixed times and history. Past weeks show saved plans when available. The app cannot reconstruct weeks you never planned. The arrow on the right folds the card.
@@ -58,7 +72,7 @@ For other schools, use **Enter manually** or edit [examples/timetable.csv](examp
 
 ## Connect coursework
 
-**Most students can start with the feed.** In Quercus open Calendar → Calendar Feed. Copy the private iCalendar URL and paste it into Northweek Settings → Private calendar feed. It must point directly to a .ics file on your configured school's HTTPS origin. Treat it like a password. [U of T calendar guide](https://instructech.utm.utoronto.ca/instructor/quercus/communicate/calendar)
+**Most students can start with the feed.** In Quercus open Calendar → Calendar Feed. Copy the private iCalendar URL and paste it into Nortivation Settings → Private calendar feed. It must point directly to a .ics file on your configured school's HTTPS origin. Treat it like a password. [U of T calendar guide](https://instructech.utm.utoronto.ca/instructor/quercus/communicate/calendar)
 
 For another Canvas school, copy `.env.example` to `.env`, set `CANVAS_BASE` to the school's HTTPS origin, and restart. For a different LMS, `CALENDAR_FEED` accepts a trusted direct HTTPS iCalendar URL in the local file. No redirect following, session cookies or interactive login are used for feeds. Avoid third-party short URLs. The form takes precedence over the environment feed.
 
@@ -69,7 +83,7 @@ Feed events become dated checklist entries using DTSTART. All-day items use 23:5
 - Configure the redirect URI `http://127.0.0.1:8765/callback/canvas`.
 - Request `url:GET|/api/v1/courses` and `url:GET|/api/v1/courses/:course_id/assignments`.
 - Set `CANVAS_CLIENT_ID` and `CANVAS_CLIENT_SECRET` locally. Restart and choose **Settings → Connect Quercus / Canvas**.
-- API mode takes precedence over a feed. It fetches active student courses and their visible published assignments with pagination and submission information. Marking an item complete in Northweek only changes the local record. The app never uploads work or edits Canvas. Disconnect removes the cached remote checklist and resumes any configured feed.
+- API mode takes precedence over a feed. It fetches active student courses and their visible published assignments with pagination and submission information. Marking an item complete in Nortivation only changes the local record. The app never uploads work or edits Canvas. Disconnect removes the cached remote checklist and resumes any configured feed.
 
 ### Check a sync
 
@@ -84,7 +98,7 @@ Open a synced task to see the submission state reported by Canvas. Missing data 
 3. Open **All** for other weeks or **Check** for uncertain or saved results. Use **Open original on Canvas** to confirm the date and section before skipping a class. Edit the suggested text and choose **Add to weekly to-do** if you want a local goal. The original timetable, generated study blocks, exports and email reminders stay unchanged by markers.
 4. Use **Hide note** to dismiss a result. In Settings you can restore hidden notes, see unavailable sources or turn off markers while keeping assignment sync. Replacing the timetable or changing the campus zone clears the note cache and hidden list for a fresh match.
 
-Northweek checks visible [announcements](https://developerdocs.instructure.com/services/canvas/resources/announcements) from the past 28 days on the normal sync cycle. [Module](https://developerdocs.instructure.com/services/canvas/resources/modules) and item titles and [page](https://developerdocs.instructure.com/services/canvas/resources/pages) text refresh about every 15 minutes by default. Rate limits, permissions, sleep and network problems can delay or prevent checks. Saved copies lose their class badges until refreshed. Successful checks replace the corresponding results, including edits and removals. Each course source is limited to 350 documents and 120 notes per scan. Long documents and complex tables may be incomplete.
+Nortivation checks visible [announcements](https://developerdocs.instructure.com/services/canvas/resources/announcements) from the past 28 days on the normal sync cycle. [Module](https://developerdocs.instructure.com/services/canvas/resources/modules) and item titles and [page](https://developerdocs.instructure.com/services/canvas/resources/pages) text refresh about every 15 minutes by default. Rate limits, permissions, sleep and network problems can delay or prevent checks. Saved copies lose their class badges until refreshed. Successful checks replace the corresponding results, including edits and removals. Each course source is limited to 350 documents and 120 notes per scan. Long documents and complex tables may be incomplete.
 
 Local English rules look for dates, weekdays, week numbers and class labels such as LEC, TUT and PRA. Week 1 starts on the Monday containing the first teaching day. Announcement phrases such as “this week” use the post date in campus time. An explicit “No tutorial this week” or “None” in a dated tutorial column can flag a change. A blank cell or missing item never cancels a class. Files, images, external tools and unpublished content are outside this check. Wording and section matching can be wrong. Keep official notifications enabled.
 
@@ -99,37 +113,37 @@ Local English rules look for dates, weekdays, week numbers and class labels such
 
 The first successful sync establishes a baseline. After that, newly visible items and changed deadlines generate alerts. Every open dated item also triggers a reminder inside the final 72 hours, including on first import or recovery if still due. Each task, alert type and due timestamp is deduplicated locally. Check **Tasks → Today** for work due today. Earlier deadlines remain in Open until completed or removed by the source.
 
-Northweek polls every 60 seconds by default after a sync completes. Set `SYNC_SECONDS` higher to match school policy. Failed syncs retain the previous data and back off. The page refreshes every 15 seconds. A local polling app cannot guarantee delivery at the exact publication instant. Feeds may be cached. Keep native school notifications enabled for urgent updates. Check LMS deadlines directly.
+Nortivation polls every 60 seconds by default after a sync completes. Set `SYNC_SECONDS` higher to match school policy. Failed syncs retain the previous data and back off. The page refreshes every 15 seconds. A local polling app cannot guarantee delivery at the exact publication instant. Feeds may be cached. Keep native school notifications enabled for urgent updates. Check LMS deadlines directly.
 
 - The bell stores the latest 150 alerts. Desktop notifications require permission and an open page. A supported browser may group or delay them.
 - Optional email through Apple Mail or Gmail works while the server is awake even with the tab closed. Pending mail is batched and retried for up to a day while still relevant. An interrupted delivery can cause a duplicate. Reconnecting email starts a fresh queue.
 - Sleep, shutdown, network failure and expired grants can delay alerts. The scheduler checks for still-upcoming deadlines on restart. It cannot recover all missed publications.
-- Optional macOS login startup is available after a successful interactive run. Put the project in a stable path such as `~/Projects/Northweek`. Stop the foreground server, then run `python3 mac_background.py install`. Remove with `python3 mac_background.py remove` before moving the folder, changing setup or returning to foreground use. This creates a per-user LaunchAgent. It does not wake the Mac. Run only one instance.
+- Optional macOS login startup is available after a successful interactive run. Put the project in a stable path such as `~/Projects/Nortivation`. Stop the foreground server, then run `python3 mac_background.py install`. Remove with `python3 mac_background.py remove` before moving the folder, changing setup or returning to foreground use. This creates a per-user LaunchAgent. It does not wake the Mac. Run only one instance.
 
 ## Turn on reminders
 
 Open **Settings → Study reminders**. Choose desktop alerts, email or both. These are independent of signing in. No Google setup is needed for the first two options.
 
 - **Enable alerts** and allow browser notifications. Keep the tab open to receive them. You can always check the bell.
-- **Use Apple Mail** on a Mac. If needed, first open **Mail → Add Account** and sign in there, including with Gmail. Allow macOS to control Mail, select your own address, then choose **Enable email reminders**. The app lists primary addresses of enabled Mail accounts. It sends to the selected address through Mail and never reads your inbox. No email password is entered into Northweek.
+- **Use Apple Mail** on a Mac. If needed, first open **Mail → Add Account** and sign in there, including with Gmail. Allow macOS to control Mail, select your own address, then choose **Enable email reminders**. The app lists primary addresses of enabled Mail accounts. It sends to the selected address through Mail and never reads your inbox. No email password is entered into Nortivation.
 - **Connect Gmail** uses the Gmail API instead. See [Google setup](#google-setup) for a new installation.
 
-Use **Send test email** to request a single generic message. Check Inbox, Sent and the Mail outbox. A successful handoff does not guarantee delivery. Keep the Mac awake and the server running. If a Mac permission was denied, check **System Settings → Privacy & Security → Automation** for the app launching Northweek. A background launcher can have different permissions. [Apple account setup](https://support.apple.com/en-ca/guide/mail/mail35803/mac) · [Automation permissions](https://support.apple.com/en-ca/guide/mac-help/mchl07817563/mac)
+Use **Send test email** to request a single generic message. Check Inbox, Sent and the Mail outbox. A successful handoff does not guarantee delivery. Keep the Mac awake and the server running. If a Mac permission was denied, check **System Settings → Privacy & Security → Automation** for the app launching Nortivation. A background launcher can have different permissions. [Apple account setup](https://support.apple.com/en-ca/guide/mail/mail35803/mac) · [Automation permissions](https://support.apple.com/en-ca/guide/mac-help/mchl07817563/mac)
 
 Only one email method is active. Disconnect it before switching. New alerts start after you enable email. This setting never resends your entire task history.
 
 ## Optional sign-in
 
-- **Continue with ChatGPT** opens the official [open-source sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in). Approve Northweek if offered by your account. The app uses a loopback callback, requests identity scopes and checks the ID token. It saves a local profile, installation ID and registration for that account. No shared API key is included. The study planner below uses a separate Codex login or a copied prompt.
+- **Continue with ChatGPT** opens the official [open-source sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in). Approve Nortivation if offered by your account. The app uses a loopback callback, requests identity scopes and checks the ID token. It saves a local profile, installation ID and registration for that account. No shared API key is included. The study planner below uses a separate Codex login or a copied prompt.
 - **Google sign-in** verifies your email only. On a configured device, **Continue with Google** opens Google directly. See [Google setup](#google-setup) for first use.
 - **My account → Sign out** clears the visible local identity. Gmail, Canvas, the local Codex CLI and their grants are independent. See [SECURITY.md](SECURITY.md) for storage and removal. Share only the public download link. Never distribute your configured folder or personal data directory.
 
 ## Google setup
 
-Skip this section for desktop alerts or Apple Mail. Northweek ships without Google credentials. If your computer already has a client, use **Continue with Google** for identity or **Connect Gmail** for email.
+Skip this section for desktop alerts or Apple Mail. Nortivation ships without Google credentials. If your computer already has a client, use **Continue with Google** for identity or **Connect Gmail** for email.
 
 1. For personal use, open [Google Cloud](https://console.cloud.google.com/auth/clients), select your project, set up its audience and add your email as a test user if needed. For API email alerts, [enable Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) in the same project.
-2. Choose **Create client → Desktop app**, name it Northweek and download the client JSON. Keep it outside the repository. Desktop clients use a loopback redirect and require no manual redirect entries.
+2. Choose **Create client → Desktop app**, name it Nortivation and download the client JSON. Keep it outside the repository. Desktop clients use a loopback redirect and require no manual redirect entries.
 3. Choose **Sign in → Google sign-in** or **Settings → Study reminders → Set up Gmail** (on Mac, **Google setup**). Select or drop the file once. Authorization opens for your chosen action. The app requests Gmail send access only for Gmail reminders. A testing grant may expire or an administrator may restrict it.
 4. To change the imported file, disconnect Gmail and use **Settings → Google settings → Forget imported Google file**. Revoke existing permissions separately in your Google account.
 
@@ -139,7 +153,7 @@ Previously configured web clients and local `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_
 
 ## Study plan with your ChatGPT account
 
-Install the latest official [Codex CLI](https://developers.openai.com/codex/cli/) with `npm install -g @openai/codex`, run `codex login` and choose **Sign in with ChatGPT**. Verify with `codex login status`. Restart Northweek from a terminal that can find the CLI. Your account and workspace must allow Codex. No OpenAI API key is needed for this workflow.
+Install the latest official [Codex CLI](https://developers.openai.com/codex/cli/) with `npm install -g @openai/codex`, run `codex login` and choose **Sign in with ChatGPT**. Verify with `codex login status`. Restart Nortivation from a terminal that can find the CLI. Your account and workspace must allow Codex. No OpenAI API key is needed for this workflow.
 
 **AI planner → Ask ChatGPT** runs only on request. It uses a temporary directory, read-only sandbox, ephemeral execution, no shell tool or apps and ignores user config. The scheduling prompt contains the current time, seven days of class and task intervals, budget and up to 20 numbered deadlines. Task titles are mapped locally. Codex processes the prompt through your account, subject to account limits and provider settings. Review generated suggestions before using them. The plan stays in the page and never alters the calendar. **Copy prompt for ChatGPT** also works without CLI setup. Paste the prompt in ChatGPT manually.
 
@@ -160,12 +174,12 @@ Tests use a synthetic PDF, a temporary database and mock integrations. No live a
 
 | Path | Responsibility |
 | --- | --- |
-| `run.py` and `northweek/app.py` | Loopback HTTP service, validation, OAuth callbacks and worker |
-| `northweek/timetable.py` | ACORN text coordinates, CSV, recurrence and .ics export |
-| `northweek/store.py` | SQLite transactions, sync reconciliation and notification queue |
-| `northweek/updates.py` | Course material sync and local timetable matching |
-| `northweek/connections.py` | Canvas, Gmail and iCalendar adapters |
-| `northweek/planner.py` | Local scheduling, numbered prompts and optional Codex invocation |
-| `northweek/web/` | Browser interface, icons, vector illustration and self-hosted font |
+| `run.py` and `nortivation/app.py` | Loopback HTTP service, validation, OAuth callbacks and worker |
+| `nortivation/timetable.py` | ACORN text coordinates, CSV, recurrence and .ics export |
+| `nortivation/store.py` | SQLite transactions, sync reconciliation and notification queue |
+| `nortivation/updates.py` | Course material sync and local timetable matching |
+| `nortivation/connections.py` | Canvas, Gmail and iCalendar adapters |
+| `nortivation/planner.py` | Local scheduling, numbered prompts and optional Codex invocation |
+| `nortivation/web/` | Browser interface, icons, vector illustration and self-hosted font |
 
-MIT for original code. Inter is included under the [SIL Open Font License](northweek/web/Inter-LICENSE.txt). Northweek is an independent project without university or vendor affiliation.
+MIT for original code. Inter is included under the [SIL Open Font License](nortivation/web/Inter-LICENSE.txt). Nortivation is an independent project without university or vendor affiliation.
