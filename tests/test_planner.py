@@ -435,3 +435,109 @@ class API(unittest.TestCase):
                 )
             self.assertEqual(self.snapshot()["identity"]["provider"], "Google")
             self.assertIsNone(self.snapshot()["gmail"])
+
+    def test_import_and_hide_course(self):
+        meeting = dict(
+            code="ABC101", room="Lecture hall", day=0, start="09:00", end="10:00"
+        )
+        term = dict(
+            name="Example",
+            start="2027-01-04",
+            end="2027-02-01",
+            meetings=[meeting, dict(meeting, day=2)],
+        )
+        self.client.post("/api/term", json=term).raise_for_status()
+        self.assertEqual(
+            self.snapshot()["courses"], [{"name": "ABC101", "imported": True}]
+        )
+        self.assertEqual(
+            self.client.post("/api/courses/add", json={"name": " abc101 "}).status_code,
+            409,
+        )
+        self.client.post(
+            "/api/courses/remove", json={"name": "ABC101"}
+        ).raise_for_status()
+        self.assertFalse(self.snapshot()["courses"])
+        self.assertEqual(len(self.snapshot()["term"]["meetings"]), 2)
+        self.client.post("/api/courses/add", json={"name": "abc101"}).raise_for_status()
+        self.assertEqual(self.snapshot()["courses"][0]["name"], "ABC101")
+
+    def test_custom_project_survives_term_change(self):
+        name = "Robot lab"
+        self.client.post("/api/courses/add", json=dict(name=name)).raise_for_status()
+        term = dict(name="Next term", start="2027-01-04", end="2027-04-01", meetings=[])
+        self.client.post("/api/term", json=term).raise_for_status()
+        self.assertEqual(
+            self.snapshot()["courses"], [{"name": name, "imported": False}]
+        )
+        self.client.post(
+            "/api/tasks",
+            json=dict(
+                title="Review wiring", course=name, estimatedHours=1.5, priority="High"
+            ),
+        ).raise_for_status()
+        key = next(iter(self.snapshot()["tasks"]))
+        self.focus("start", task=key)
+        self.client.post(
+            "/api/courses/rename", json=dict(previous=name, name="Robotics")
+        ).raise_for_status()
+        self.client.post(
+            "/api/courses/remove", json=dict(name="Robotics")
+        ).raise_for_status()
+        state = self.snapshot()
+        self.assertEqual(state["courses"], [])
+        self.assertEqual(state["tasks"][key]["course"], "Robotics")
+        self.assertEqual(state["tasks"][key]["estimatedHours"], 1.5)
+        self.assertEqual(state["tasks"][key]["priority"], "High")
+        self.assertEqual(state["focus"]["active"]["task"], key)
+
+    def test_course_validation(self):
+        for name in [" ", "x" * 61, "two\nlines"]:
+            self.assertEqual(
+                self.client.post("/api/courses/add", json=dict(name=name)).status_code,
+                422,
+            )
+        self.assertEqual(
+            self.client.post(
+                "/api/courses/rename", json=dict(name="Example")
+            ).status_code,
+            409,
+        )
+        for name in ["Study", "Lab"]:
+            self.client.post(
+                "/api/courses/add", json=dict(name=name)
+            ).raise_for_status()
+        self.assertEqual(
+            self.client.post(
+                "/api/courses/rename", json=dict(previous="Lab", name="STUDY")
+            ).status_code,
+            409,
+        )
+        self.assertEqual(len(self.snapshot()["courses"]), 2)
+
+    def test_assignment_changes(self):
+        body = dict(title="Read", due="2027-02-05T20:45")
+        self.client.post("/api/tasks", json=body).raise_for_status()
+        key = next(iter(self.snapshot()["tasks"]))
+        item = self.snapshot()["tasks"][key]
+        self.assertEqual(item["priority"], "Normal")
+        self.assertIsNone(item["estimatedHours"])
+        path = f"/api/tasks/{key}"
+        for fields in [
+            dict(estimatedHours=0),
+            dict(estimatedHours=-1),
+            dict(priority="unknown"),
+        ]:
+            self.assertEqual(
+                self.client.post(path, json={**body, **fields}).status_code, 422
+            )
+        self.client.post(
+            path, json=dict(body, estimatedHours=2.75, priority="Low")
+        ).raise_for_status()
+        self.client.post(path, json=dict(body, title="Review")).raise_for_status()
+        self.assertEqual(self.snapshot()["tasks"][key]["estimatedHours"], 2.75)
+        self.assertEqual(self.snapshot()["tasks"][key]["priority"], "Low")
+        self.client.post(
+            path, json=dict(body, estimatedHours=None, priority="Normal")
+        ).raise_for_status()
+        self.assertIsNone(self.snapshot()["tasks"][key]["estimatedHours"])

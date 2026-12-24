@@ -16,6 +16,8 @@ Windows 用户可安装带 Python Launcher 的 Python，运行 `start.cmd`。Lin
 ## 打开后就能使用
 
 - 点 **Upload PDF**，或把 PDF 拖进首页上传框。核对后点 **Save timetable**。
+- 在周历右侧的 **Your courses** 点课程名，就能直接为这门课加作业。也可以输入“机器人项目”“读书”等自定义名称，点 **+** 添加。铅笔可以改自定义名称。**Remove** 只从列表移除，保留课表、任务和计时记录。重新添加同名课程即可恢复。
+- 在 **Add an assignment** 填写任务名，确认截止时间、预计小时数和优先级，点 **Add assignment**。作业会出现在周历和本周待办里，点开自建任务可以修改。个人任务可以选 **Personal · no course**，点 **No deadline** 可只放进本周待办。手机上点日历上方的 **Add assignment** 即可跳到表单。
 - 只想记件事，在 **Weekly to-do** 输入名字后回车。要安排具体时间，直接点周历的空白格。手机上点日期旁的 **+**。学习时段和截止日期可以分别填写。
 - 点任务旁的播放键就能开始计时。也可以点日历任务里的 **Start timer**，或选择 **General study** 自由学习。**Pause** 暂停，**Resume** 继续，**Finish** 结束，**History** 可以改时间或删记录。关网页、电脑休眠也计时，离开前请暂停。完成或删除任务会结束这项计时，保留已记录时间。
 

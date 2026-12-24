@@ -1031,11 +1031,6 @@ nav button.active:after {
   gap: 18px;
   grid-template-columns: minmax(0, 1fr) 385px;
 }
-.dashboard {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-}
 .dashboard aside {
   order: -2;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
@@ -1191,8 +1186,7 @@ h2.row svg {
   background:
     linear-gradient(to right, #fff 12%, #ffffffce 43%, #fff0 82%),
     linear-gradient(to top, white 4%, #ffffffbd 20%, transparent 50%),
-    url("/ridge.svg") right center/auto 116% no-repeat;
-  filter: hue-rotate(-13deg);
+    url("/ridge.svg") right center/auto 118% no-repeat;
 }
 .watch {
   display: grid;
@@ -1251,7 +1245,6 @@ h2.row svg {
   display: block;
 }
 #metrics {
-  order: -1;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 17px 0;
@@ -1559,4 +1552,401 @@ dialog pre {
   #tools .square {
     width: 30px;
   }
+}
+
+/* Seven-day calendar with a dedicated assignment and course column */
+.dashboard {
+  --slot: clamp(54px, 5.8vh, 68px);
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(296px, 3fr);
+  align-items: start;
+}
+.dashboard aside,
+.dashboard #metrics {
+  grid-column: 1 / -1;
+}
+.dashboard #metrics {
+  order: 2;
+  margin-bottom: 26px;
+}
+.dashboard #content {
+  grid-column: 1;
+}
+.dashboard .grid {
+  min-width: 0;
+  grid-template-columns: 54px repeat(7, minmax(0, 1fr));
+  grid-template-rows: 60px auto calc(var(--slot) * var(--hours));
+}
+.dashboard .dueBox {
+  min-width: 0;
+}
+.dashboard .dueChip {
+  width: 100%;
+  min-width: 0;
+}
+.dashboard .event {
+  padding: 4px 4px 3px 8px;
+  line-height: 1.21;
+}
+.dashboard .event b {
+  font-size: 12px;
+  margin-bottom: 1px;
+}
+.dashboard .event.small {
+  padding: 2px 4px 1px 6px;
+}
+.dashboard .calTitle {
+  margin: 0 0 12px;
+  gap: 10px;
+}
+.dashboard .calTitle .row {
+  gap: 8px;
+}
+.dashboard .calTitle small {
+  font-size: 12px;
+}
+.foot {
+  flex-wrap: wrap;
+  padding-bottom: 0;
+}
+.layout:not(.dashboard) #assignmentTools,
+.mobileAssignment {
+  display: none;
+}
+#assignmentTools {
+  display: grid;
+  grid-column: 2;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+#assignmentTools .card {
+  padding: clamp(17px, 1.65vw, 24px);
+  min-width: 0;
+  scroll-margin-top: 16px;
+}
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 670;
+  letter-spacing: 1.55px;
+  color: #526a87;
+  margin-bottom: 8px;
+}
+.eyebrow svg {
+  width: 16px;
+  height: 16px;
+  color: var(--purple);
+}
+.assignmentCard h2 {
+  font-size: clamp(20px, 1.6vw, 23px);
+  letter-spacing: -0.75px;
+  margin-bottom: 19px;
+}
+#assignmentTools label,
+#taskForm label {
+  min-width: 0;
+  font-weight: 540;
+  line-height: 1.45;
+}
+#assignmentTools form,
+#taskForm {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+#assignmentTools input,
+#assignmentTools select,
+#assignmentTools button.primary,
+#courseForm button {
+  height: 41px;
+}
+#assignmentTools input,
+#assignmentTools select {
+  font-size: 14px;
+  max-width: 100%;
+  min-width: 0;
+}
+#assignmentTools select,
+#taskForm select {
+  font-weight: 580;
+  text-overflow: ellipsis;
+}
+#assignmentForm button.primary {
+  margin-top: 2px;
+  font-size: 14px;
+}
+.effortFields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 13px;
+}
+.effortFields select {
+  min-width: 0;
+}
+.coursesCard h2 {
+  font-size: 18px;
+}
+#courseCount {
+  background: var(--soft);
+  color: var(--purple);
+  font-weight: 650;
+  font-size: 12px;
+  min-width: 25px;
+  padding: 4px 7px;
+  text-align: center;
+  border-radius: 7px;
+}
+#courseList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px 8px;
+  margin: 16px -2px;
+  max-height: 280px;
+  overflow: auto;
+  padding: 2px;
+}
+.courseTag {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  background: var(--bg);
+  gap: 1px;
+  max-width: 100%;
+  padding: 2px;
+}
+.courseTag .courseName {
+  border-radius: 6px;
+  display: block;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 680;
+  padding: 8px 7px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.courseTag:has(.courseName[aria-pressed="true"]) {
+  box-shadow: 0 0 0 1.5px var(--edge);
+}
+.courseTag button:hover {
+  background: #ffffffad;
+  filter: none;
+}
+.courseTag .removeCourse,
+.courseTag .editCourse {
+  padding: 6px 7px;
+  background: #ffffffbd;
+  color: #52657b;
+  font-size: 11px;
+  border-radius: 6px;
+}
+.courseTag .editCourse {
+  padding: 6px 5px;
+  color: var(--ink);
+  background: none;
+}
+.courseTag .editCourse svg {
+  width: 14px;
+  height: 14px;
+}
+.courseTag .removeCourse:hover {
+  background: #fff;
+  color: #ac3550;
+}
+#assignmentTools #courseForm {
+  display: flex;
+  gap: 8px;
+}
+#courseForm button {
+  min-width: 42px;
+  color: var(--purple);
+  padding: 0 10px;
+}
+#courseForm svg {
+  width: 20px;
+  height: 20px;
+}
+.taskMeta .rank {
+  color: #465977;
+  background: #f2f4fa;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-weight: 550;
+}
+.taskMeta .rank.urgent {
+  color: #ac2840;
+  background: #ffebed;
+}
+.weekly {
+  scroll-margin-top: 12px;
+}
+@media (min-width: 941px) {
+  .shell {
+    width: min(1570px, 94%);
+  }
+  .bar {
+    height: 64px;
+  }
+  #top {
+    margin: 20px 0 18px;
+  }
+  .weekly,
+  #timer {
+    padding: 17px 21px;
+  }
+  .weeklist {
+    max-height: 145px;
+    margin: 5px 0 10px;
+  }
+  #timer {
+    min-height: 226px;
+  }
+  .watch {
+    margin: 6px 0 12px;
+  }
+  .focusFooter {
+    margin-top: 12px;
+  }
+  .compact {
+    padding: 9px 0;
+  }
+  .dashboard .card.weekly {
+    max-height: 276px;
+  }
+  #content > .drop {
+    padding: 13px 16px;
+    margin-bottom: 16px;
+  }
+}
+@media (min-width: 941px) and (max-width: 1149px) {
+  .dashboard .calTitle .tip {
+    display: none;
+  }
+  .dashboard .grid {
+    grid-template-columns: 46px repeat(7, minmax(0, 1fr));
+  }
+  .dashboard .event b {
+    font-size: 11px;
+  }
+  .dashboard .event {
+    font-size: 10px;
+    padding-left: 6px;
+  }
+  .dashboard #content > .drop b {
+    display: none;
+  }
+  .dashboard .axis span {
+    right: 6px;
+    font-size: 10px;
+  }
+  .dashboard .courseTag .courseName {
+    font-size: 11px;
+  }
+  #assignmentTools .card {
+    padding: 16px;
+  }
+}
+@media (max-width: 940px) {
+  .dashboard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #assignmentTools {
+    grid-column: 1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .mobileAssignment {
+    display: flex;
+  }
+  .dashboard .calTitle .tip {
+    display: none;
+  }
+  .dashboard .calTitle {
+    flex-wrap: wrap;
+  }
+  .dashboard .calTitle > h2 {
+    margin-right: auto;
+  }
+  .dashboard .calTitle .row small {
+    display: none;
+  }
+  .dashboard .grid {
+    min-width: 675px;
+  }
+}
+@media (max-width: 690px) {
+  #assignmentTools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mobileAssignment {
+    width: 100%;
+    order: 4;
+  }
+  .dashboard .calTitle {
+    gap: 10px 4px;
+  }
+  .dashboard .calTitle h2 {
+    font-size: 16px;
+  }
+  .dashboard .calTitle .switch button {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .dashboard .calTitle .switch svg {
+    display: none;
+  }
+  .dashboard .foot {
+    gap: 10px;
+  }
+  .dashboard .agenda section {
+    min-width: 0;
+  }
+  .dashboard .agendaItem {
+    overflow-wrap: anywhere;
+  }
+  .taskRow {
+    gap: 7px;
+  }
+  #assignmentTools input,
+  #assignmentTools select {
+    font-size: 16px;
+  }
+  .courseTag .removeCourse,
+  .courseTag .editCourse {
+    min-height: 32px;
+  }
+  .courseTag .courseName {
+    padding: 10px 7px;
+  }
+  .focusFooter {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+}
+#assignmentForm .fieldGroup {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+#assignmentForm .fieldGroup label {
+  display: block;
+}
+#assignmentForm .fieldGroup .text {
+  font-size: 12px;
+  gap: 3px;
+}
+#assignmentForm .fieldGroup .text svg {
+  width: 14px;
+  height: 14px;
+}
+#noDeadlineNote {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f4f7fc;
+}
+#assignmentForm input[hidden] {
+  display: none;
 }

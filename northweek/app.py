@@ -172,6 +172,7 @@ def state():
         }
         return dict(
             **public,
+            courses=course_options(s),
             gmail=s["auth"].get("gmail", {}).get("email"),
             canvas="canvas" in s["auth"],
             feed=bool(conn.FEED or s.get("calendarUrl")),
@@ -213,6 +214,8 @@ def template():
 def term(data: Term):
     with db() as s:
         s["term"] = data.model_dump(mode="json")
+        codes = {m.code.casefold() for m in data.meetings}
+        s["hiddenCourses"] = [key for key in s.get("hiddenCourses", []) if key in codes]
     return True
 
 
@@ -291,6 +294,82 @@ def focus_change(
     return True
 
 
+def course_options(s):
+    """Keep manual categories between terms. Hidden courses only affect the picker."""
+    meetings = (s.get("term") or {}).get("meetings", [])
+    hidden = set(s.get("hiddenCourses", []))
+    choices = {}
+    for meeting in meetings:
+        name = meeting["code"]
+        key = name.casefold()
+        if key not in hidden:
+            choices.setdefault(key, {"name": name, "imported": True})
+    for name in s.get("customCourses", []):
+        choices.setdefault(name.casefold(), {"name": name, "imported": False})
+    return list(choices.values())
+
+
+class CourseChange(Model):
+    name: str = Field(min_length=1, max_length=60)
+    previous: str | None = Field(default=None, min_length=1, max_length=60)
+
+
+@app.post("/api/courses/{action}")
+def change_course(action: Literal["add", "rename", "remove"], data: CourseChange):
+    name = data.name
+    key = name.casefold()
+    if not name.isprintable():
+        raise HTTPException(422, "Use a single line for the course name.")
+    with db() as s:
+        visible = {c["name"].casefold(): c for c in course_options(s)}
+        custom = s.setdefault("customCourses", [])
+        hidden = set(s.get("hiddenCourses", []))
+        if action == "remove":
+            if key not in visible:
+                raise HTTPException(404, "This course was already removed.")
+            if visible[key]["imported"]:
+                hidden.add(key)
+            custom[:] = [n for n in custom if n.casefold() != key]
+        else:
+            previous = data.previous if action == "rename" else None
+            if action == "rename" and (
+                previous not in custom
+                or visible.get(previous.casefold(), {}).get("imported")
+            ):
+                raise HTTPException(409, "Only custom courses can be renamed here.")
+            if key in visible and (not previous or key != previous.casefold()):
+                raise HTTPException(409, "That course is already on your list.")
+            imported = next(
+                (
+                    m["code"]
+                    for m in (s.get("term") or {}).get("meetings", [])
+                    if m["code"].casefold() == key
+                ),
+                None,
+            )
+            if previous:
+                if imported:
+                    custom.remove(previous)
+                else:
+                    custom[custom.index(previous)] = name
+                for task in s["tasks"].values():
+                    if task["source"] == "local" and task["course"] == previous:
+                        task["course"] = imported or name
+                for alert in s["alerts"] + s["pending"]:
+                    if (
+                        alert["course"] == previous
+                        and s["tasks"].get(alert["task"], {}).get("source") == "local"
+                    ):
+                        alert["course"] = imported or name
+            elif not imported:
+                custom.append(name)
+            hidden.discard(key)
+        s["hiddenCourses"] = sorted(hidden)
+        return next(
+            (c["name"] for c in course_options(s) if c["name"].casefold() == key), None
+        )
+
+
 class Block(Model):
     day: date
     start: str = Field(pattern=T)
@@ -303,6 +382,10 @@ class Task(Model):
     due: datetime | None = None
     block: Block | None = None
     week: date | None = None
+    estimatedHours: float | None = Field(
+        default=None, gt=0, le=10000, allow_inf_nan=False
+    )
+    priority: Literal["Low", "Normal", "High"] = "Normal"
 
 
 def save(data, id=None):
@@ -340,6 +423,12 @@ def save(data, id=None):
             id=key,
             title=data.title,
             course=data.course or "Personal",
+            estimatedHours=data.estimatedHours
+            if "estimatedHours" in data.model_fields_set
+            else old.get("estimatedHours"),
+            priority=data.priority
+            if "priority" in data.model_fields_set
+            else old.get("priority", "Normal"),
             due=int(due.timestamp()) if due else None,
             source="local",
             url="",

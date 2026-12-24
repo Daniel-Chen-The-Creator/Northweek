@@ -160,6 +160,13 @@ function hue(code) {
   let n = [...new Set((s.term?.meetings || []).map((m) => m.code))].indexOf(
     code,
   );
+  if (n < 0) {
+    const custom = s.courses
+      .filter((c) => !c.imported)
+      .findIndex((c) => c.name === code);
+    if (custom >= 0)
+      n = new Set(s.term?.meetings.map((m) => m.code) || []).size + custom;
+  }
   if (n < 0) n = Array.from(code).reduce((a, c) => a + c.charCodeAt(0), 0);
   return "c" + (n % 7);
 }
@@ -213,10 +220,16 @@ function spanText(start) {
 function withinWeek(t, w) {
   return [t.week, t.block?.day, dueDay(t)].some((d) => d && monday(d) === w);
 }
+function importance(t) {
+  return t.priority === "High" ? 1 : t.priority === "Low" ? -1 : 0;
+}
 function weekTasks(w) {
   return tasks()
     .filter((t) => withinWeek(t, w))
-    .sort((a, b) => Number(a.done) - Number(b.done));
+    .sort(
+      (a, b) =>
+        Number(a.done) - Number(b.done) || importance(b) - importance(a),
+    );
 }
 function blocks(day) {
   return tasks()
@@ -294,7 +307,13 @@ function tick() {
   set($("#digits"), duration(session));
   set($("#weekTime"), duration(week));
   set($("#totalTime"), duration(total));
-  set($("#taskTime"), (chosen ? "On task  " : "General  ") + duration(picked));
+  const targetHours = s.tasks[chosen]?.estimatedHours;
+  set(
+    $("#taskTime"),
+    (chosen ? "On task  " : "General  ") +
+      duration(picked) +
+      (targetHours ? " / " + targetHours + "h" : ""),
+  );
   $$("[data-spent]").forEach((el) =>
     set(el, duration(amounts.get(el.dataset.spent) || 0)),
   );
@@ -339,6 +358,172 @@ function editTime(id) {
     `<p>${esc(taskName(i))} · ${local(i.since / 1000).replace("T", " ")}</p><form id="editTimeForm" data-id="${i.id}"><label>Duration (HH:MM:SS)<input name="duration" pattern="[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]" required value="${duration(i.duration)}"></label><button class="primary">Save time</button></form>`,
   );
 }
+// Keep the forms mounted so that syncing and timer clicks never erase a draft.
+function effortFields(task) {
+  const hours = task?.estimatedHours ?? "";
+  const priority = task?.priority || "Normal";
+  return `<div class="effortFields">
+ <label>Estimated hours<input name="estimatedHours" type="number" inputmode="decimal" min="0.01" max="10000" step="0.01" placeholder="Optional" value="${esc(hours)}"></label>
+ <label>Priority<select name="priority">${["Low", "Normal", "High"].map((p) => `<option ${priority === p ? "selected" : ""}>${p}</option>`).join("")}</select></label>
+ </div>`;
+}
+function readEffort(fields) {
+  return {
+    priority: fields.priority,
+    estimatedHours: fields.estimatedHours
+      ? Number(fields.estimatedHours)
+      : null,
+  };
+}
+function chooseCourse(name) {
+  const picker = $("#assignCourse");
+  picker.value = name;
+  for (const b of $$(".courseName")) {
+    b.setAttribute("aria-pressed", String(b.dataset.id === picker.value));
+  }
+}
+function updateDeadlineMode() {
+  const due = $("#assignDue");
+  const off = due.disabled;
+  $('[data-act="noDeadline"]').textContent = off
+    ? "Set deadline"
+    : "No deadline";
+  $('[data-act="noDeadline"]').setAttribute(
+    "aria-label",
+    off ? "Set deadline" : "No deadline",
+  );
+  $('[data-act="noDeadline"]').title = off ? "Set deadline" : "No deadline";
+  due.hidden = off;
+  $("#noDeadlineNote").hidden = !off;
+}
+function setupCourses() {
+  if (!$("#assignmentTools")) {
+    $("#content").insertAdjacentHTML(
+      "afterend",
+      `<section id="assignmentTools" aria-label="Assignments and courses">
+ <section class="card assignmentCard" aria-labelledby="addHeading">
+ <div class="eyebrow">${icon("tasks")}NEXT UP</div>
+ <h2 id="addHeading">Add an assignment</h2>
+ <form id="assignmentForm">
+ <div class="fieldGroup"><div class="row between"><label for="assignCourse">Course</label>${button("newCourse", "plus", "New course", "text")}</div><select id="assignCourse" name="course"></select></div>
+ <label>Assignment name<input type="text" required id="assignTitle" name="title" maxlength="200" autocomplete="off" placeholder="e.g. Problem set 2"></label>
+ <div class="fieldGroup"><div class="row between"><label for="assignDue">Deadline · <span id="assignZone"></span></label>${button("noDeadline", "", "No deadline", "text")}</div><input id="assignDue" type="datetime-local" name="due" min="1971-01-01T00:00" max="2099-12-31T23:59"><small id="noDeadlineNote" hidden>Goes in this week’s to-do list.</small></div>
+ ${effortFields({ estimatedHours: 2 })}
+ <button class="primary">${icon("plus")}Add assignment</button>
+ </form>
+ </section>
+ <section class="card coursesCard" aria-labelledby="myCourses">
+ <div class="row between"><h2 id="myCourses">Your courses</h2><span id="courseCount"></span></div>
+ <div id="courseList"></div>
+ <form id="courseForm"><input type="text" name="name" id="courseName" required maxlength="60" placeholder="Add course or project" aria-label="Course or project name" autocomplete="off"><button class="outline" title="Add course or project" aria-label="Add course or project">${icon("plus")}</button></form>
+ </section></section>`,
+    );
+  }
+  const picker = $("#assignCourse"),
+    due = $("#assignDue");
+  $("#assignZone").textContent = s.zone.split("/").at(-1).replaceAll("_", " ");
+  if (!due.dataset.edited && due.dataset.date !== selected) {
+    due.value = selected + "T23:59";
+    due.dataset.date = selected;
+  }
+  updateDeadlineMode();
+  const key = JSON.stringify(s.courses);
+  if (picker.dataset.key === key) return;
+  const previous = picker.value,
+    initialized = picker.dataset.key != null;
+  picker.dataset.key = key;
+  const names = s.courses.map((c) => c.name);
+  picker.innerHTML =
+    names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("") +
+    '<option value="">Personal · no course</option>';
+  $("#courseCount").textContent = names.length;
+  $("#courseList").innerHTML =
+    s.courses
+      .map((c) => {
+        const n = c.name;
+        return `<div class="courseTag ${hue(n)}">
+  ${button("chooseCourse", "", esc(n), "courseName", n, "Use " + n)}
+  ${c.imported ? "" : button("renameCourse", "edit", "", "editCourse", n, "Rename " + n)}
+  ${button("removeCourse", "", "Remove", "removeCourse", n, "Remove " + n)}
+  </div>`;
+      })
+      .join("") ||
+    "<small>Upload a timetable or add a course or project here. You can also use Personal.</small>";
+  chooseCourse(
+    initialized && (previous === "" || names.includes(previous))
+      ? previous
+      : names[0] || "",
+  );
+}
+function openAssignment(name) {
+  if (dialog.open) dialog.close();
+  if (name != null) chooseCourse(name);
+  $(".assignmentCard").scrollIntoView({ block: "nearest" });
+  $("#assignTitle").focus({ preventScroll: true });
+}
+async function courseAction(action, name) {
+  if (action === "chooseCourse") return openAssignment(name);
+  if (action === "renameCourse") {
+    return modal(
+      "Rename course or project",
+      `<p>Personal tasks labelled ${esc(name)} will use the new name.</p><form id="renameForm" data-previous="${esc(name)}"><label>New name<input name="name" autofocus required maxlength="60" value="${esc(name)}"></label><button class="primary">Save name</button></form>`,
+    );
+  }
+  if (
+    !confirm(
+      "Remove " +
+        name +
+        " from the course list? Classes, tasks and study time will stay.",
+    )
+  )
+    return;
+  await api("courses/remove", { name });
+  await refresh();
+  toast("Removed from the list. Add the same name to restore it.");
+}
+async function saveCourse(form, fields) {
+  const rename = form.id === "renameForm";
+  if (!fields.name.trim()) throw Error("Enter a course or project name.");
+  const name = await api("courses/" + (rename ? "rename" : "add"), {
+    name: fields.name,
+    previous: form.dataset.previous,
+  });
+  if (rename) dialog.close();
+  else form.reset();
+  await refresh();
+  chooseCourse(name);
+  if (!rename) openAssignment(name);
+  toast(rename ? "Name saved" : "Course selected. Enter an assignment name.");
+}
+async function submitAssignment(form, fields) {
+  const title = fields.title.trim();
+  if (!title) throw Error("Give your assignment a name.");
+  await api("tasks", {
+    title,
+    course: fields.course || "Personal",
+    due: fields.due || null,
+    week: monday(selected),
+    ...readEffort(fields),
+  });
+  if (fields.due) selected = fields.due.slice(0, 10);
+  plan = null;
+  form.elements.title.value = "";
+  form.elements.due.disabled = false;
+  delete form.elements.due.dataset.edited;
+  delete form.elements.due.dataset.date;
+  form.elements.estimatedHours.value = "2";
+  form.elements.priority.value = "Normal";
+  await refresh();
+  if (matchMedia("(max-width: 940px)").matches) {
+    $(".weekly").scrollIntoView({ block: "start" });
+  } else $("#assignTitle").focus({ preventScroll: true });
+  toast(
+    fields.due
+      ? "Added to the calendar and weekly to-do."
+      : "Added to this week without a deadline.",
+  );
+}
+
 function render() {
   sessionStorage.weekDate = selected;
   const count = s.alerts.filter((a) => !a.read).length;
@@ -391,10 +576,11 @@ function render() {
     );
   if (calendarView) {
     overview(start);
+    setupCourses();
     $(".weeklist").scrollTop = weekScroll;
     if (quickActive) $("#quickTitle").focus({ preventScroll: true });
   } else $("#side").innerHTML = "";
-  const title = `<div class="calTitle row between wrap"><h2>Weekly calendar</h2><small class="tip">${mode === "week" ? "Click any empty time to add a task." : "Choose + next to a day to add a task."}</small><div class="row"><small>${esc(s.zone.replace("America/", "").replaceAll("_", " "))}</small><div class="switch">${button("week", "grid", "Week", mode === "week" ? "on" : "")}${button("agenda", "list", "Agenda", mode === "agenda" ? "on" : "")}</div></div></div>`;
+  const title = `<div class="calTitle row between wrap"><h2 class="row">${icon("calendar")}Weekly calendar</h2><small class="tip">${mode === "week" ? "Click any empty time to add a task." : "Choose + next to a day to add a task."}</small><div class="row"><small>${esc(s.zone.replace("America/", "").replaceAll("_", " "))}</small><div class="switch">${button("week", "grid", "Week", mode === "week" ? "on" : "")}${button("agenda", "list", "Agenda", mode === "agenda" ? "on" : "")}</div></div>${button("goAssignment", "plus", "Add assignment", "mobileAssignment soft")}</div>`;
   content.innerHTML = calendarView
     ? (s.term?.meetings.length ? "" : uploadArea("inlineFile")) +
       title +
@@ -426,7 +612,11 @@ function lanes(events) {
 function calendar(start) {
   const dates = days.map((_, i) => plus(start, i));
   const all = dates.map((d) => lanes(schedule(d)));
-  const due = dates.map((d) => open().filter((t) => dueDay(t) === d));
+  const due = dates.map((d) =>
+    open()
+      .filter((t) => dueDay(t) === d)
+      .sort((a, b) => importance(b) - importance(a)),
+  );
 
   if (mode === "agenda")
     return (
@@ -442,7 +632,7 @@ function calendar(start) {
   const hours = last - first;
   return `<div class="card board"><div class="grid" style="--hours:${hours}">
  <div class="corner">${icon("clock")}</div>${dates.map((d, i) => `<button class="day ${d === today ? "today" : ""} ${selected === d ? "picked" : ""}" data-act="day" data-id="${d}"><span>${days[i].slice(0, 3)}</span><strong>${Number(d.slice(-2))}</strong></button>`).join("")}
- <div class="dueLabel">Due</div>${dates.map((d, i) => `<div class="dueBox">${due[i].map((t) => `<button class="dueChip ${hue(t.course)}" data-act="task" data-id="${t.id}" title="${esc(t.title)}"><i></i>${esc(t.title)}</button>`).join("")}</div>`).join("")}
+ <div class="dueLabel">Due</div>${dates.map((d, i) => `<div class="dueBox">${due[i].map((t) => `<button class="dueChip ${hue(t.course)}" data-act="task" data-id="${t.id}" title="${esc([t.course, t.title, local(t.due).slice(-5), t.priority, t.estimatedHours ? t.estimatedHours + "h est." : ""].filter(Boolean).join(" · "))}"><i></i>${t.priority === "High" ? "! " : ""}${esc(t.title)}</button>`).join("")}</div>`).join("")}
  <div class="axis">${Array.from({ length: hours }, (_, i) => `<span style="top:calc(var(--slot) * ${i})">${hour(first + i)}</span>`).join("")}</div>
  ${dates
    .map(
@@ -495,7 +685,7 @@ function taskRow(t, compact = false) {
   const timed = t.block
     ? pretty(t.block.day) + " · " + t.block.start + "–" + t.block.end
     : "";
-  return `<div class="taskRow ${compact ? "compact" : ""} ${hue(t.course)} ${t.done ? "finished" : ""}"><button class="check" type="button" data-act="toggle" data-id="${t.id}" aria-label="${t.done ? "Reopen" : "Complete"} ${esc(t.title)}" ${t.submitted ? "disabled" : ""}>${t.done ? icon("check") : ""}</button><button type="button" data-act="task" data-id="${t.id}" class="taskMeta"><b>${esc(t.title)}</b><span><em>${esc(t.course)}</em><small class="${late || d === today ? "hot" : ""}">${timed}${timed && label ? " · " : ""}${late ? "Overdue · " : label ? "Due " : ""}${label}</small></span></button><small data-spent="${t.id}"></small>${t.done ? "" : button("focusRow", running ? "pause" : "play", "", "focusRow", t.id, (running ? "Pause " : "Time ") + t.title)}</div>`;
+  return `<div class="taskRow ${compact ? "compact" : ""} ${hue(t.course)} ${t.done ? "finished" : ""}"><button class="check" type="button" data-act="toggle" data-id="${t.id}" aria-label="${t.done ? "Reopen" : "Complete"} ${esc(t.title)}" ${t.submitted ? "disabled" : ""}>${t.done ? icon("check") : ""}</button><button type="button" data-act="task" data-id="${t.id}" class="taskMeta"><b>${esc(t.title)}</b><span><em>${esc(t.course)}</em><small class="${late || d === today ? "hot" : ""}">${timed}${timed && label ? " · " : ""}${late ? "Overdue · " : label ? "Due " : ""}${label}</small>${t.estimatedHours ? `<small>${esc(t.estimatedHours)}h est.</small>` : ""}${t.priority && t.priority !== "Normal" ? `<small class="rank ${t.priority === "High" ? "urgent" : ""}">${esc(t.priority)}</small>` : ""}</span></button><small data-spent="${t.id}"></small>${t.done ? "" : button("focusRow", running ? "pause" : "play", "", "focusRow", t.id, (running ? "Pause " : "Time ") + t.title)}</div>`;
 }
 function taskPage() {
   return `<div class="card pane"><div class="row between wrap"><div class="switch">${["Open", "Today", "Next 7 days", "Done"].map((f) => button("filter", "", f, f === filter ? "on" : "", f)).join("")}</div><input id="search" type="search" placeholder="Find a task or course" value="${esc(search)}" aria-label="Find task"></div><div id="results">${results()}</div></div>`;
@@ -560,7 +750,11 @@ function taskForm(t, day = selected, time = "09:00") {
   modal(
     t ? "Edit task" : "Add a task",
     `<form id="taskForm" data-id="${t?.id || ""}"><label>Task name<input name="title" required maxlength="200" autofocus placeholder="e.g. Finish problem set 3" value="${esc(t?.title)}"></label>
- <label>Course or category<input name="course" list="courses" maxlength="60" value="${esc(t?.course)}" placeholder="Personal"><datalist id="courses">${[...new Set(s.term?.meetings.map((m) => m.code) || [])].map((c) => `<option value="${esc(c)}">`).join("")}</datalist></label>
+ <label>Course or category<input name="course" list="courses" maxlength="60" value="${esc(t?.course)}" placeholder="Personal"><datalist id="courses">${s.courses
+   .map((x) => x.name)
+   .map((c) => `<option value="${esc(c)}">`)
+   .join("")}</datalist></label>
+ ${effortFields(t)}
  <label class="row"><input type="checkbox" id="book" ${checked ? "checked" : ""}>Show on calendar</label>
  <fieldset id="schedule" ${checked ? "" : "hidden disabled"}><label>Date<input type="date" name="day" required value="${block.day}"></label><label>Start<input type="time" name="start" required value="${block.start}"></label><label>End<input type="time" name="end" required value="${block.end}"></label></fieldset>
  <label>Deadline (optional) · ${esc(s.zone)}<input name="due" type="datetime-local" value="${t?.due ? local(t.due) : ""}"></label>
@@ -800,6 +994,20 @@ async function act(b) {
     render();
     return;
   }
+  if (["chooseCourse", "renameCourse", "removeCourse"].includes(a))
+    return courseAction(a, id);
+  if (a === "goAssignment") return openAssignment(id || undefined);
+  if (a === "newCourse") {
+    $(".coursesCard").scrollIntoView({ block: "nearest" });
+    return $("#courseName").focus({ preventScroll: true });
+  }
+  if (a === "noDeadline") {
+    const due = $("#assignDue");
+    due.disabled = !due.disabled;
+    updateDeadlineMode();
+    if (!due.disabled) due.focus();
+    return;
+  }
   if (a === "close") return dialog.close();
   if (a === "settings") return settings();
   if (a === "alerts") return alerts();
@@ -858,6 +1066,8 @@ async function act(b) {
       if (
         fields.title !== t.title ||
         fields.course !== t.course ||
+        readEffort(fields).estimatedHours !== (t.estimatedHours ?? null) ||
+        fields.priority !== (t.priority || "Normal") ||
         (fields.day || "") !== (t.block?.day || "") ||
         fields.start !== t.block?.start ||
         fields.end !== t.block?.end ||
@@ -904,7 +1114,7 @@ async function act(b) {
     const m = s.term.meetings[id];
     return modal(
       m.code,
-      `<h3>${esc(m.section)}</h3><p>${days[m.day]} · ${m.start} – ${m.end}</p><p>${esc(m.room)} · ${["", "Weekly", "Weeks 1, 3…", "Weeks 2, 4…"][m.repeat]}</p>${button("editOne", "edit", "Edit timetable", "outline", id)}`,
+      `<h3>${esc(m.section)}</h3><p>${days[m.day]} · ${m.start} – ${m.end}</p><p>${esc(m.room)} · ${["", "Weekly", "Weeks 1, 3…", "Weeks 2, 4…"][m.repeat]}</p><div class="row wrap">${s.courses.some((c) => c.name === m.code) ? button("goAssignment", "plus", "Add assignment", "primary", m.code) : ""}${button("editOne", "edit", "Edit timetable", "outline", id)}</div>`,
     );
   }
   if (a === "editOne") return editor(null, Number(id));
@@ -1032,6 +1242,7 @@ document.addEventListener("click", async (e) => {
   }
 });
 document.addEventListener("input", (e) => {
+  if (e.target.id === "assignDue") e.target.dataset.edited = "1";
   if (e.target.id === "search") {
     search = e.target.value;
     $("#results").innerHTML = results();
@@ -1040,6 +1251,8 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", async (e) => {
   const el = e.target;
   try {
+    if (el.id === "assignCourse") chooseCourse(el.value);
+    if (el.id === "assignDue") el.dataset.edited = "1";
     if (el.id === "zone") {
       await api("zone", { zone: el.value });
 
@@ -1078,6 +1291,14 @@ document.addEventListener("submit", async (e) => {
   const b = e.submitter;
   if (b) b.disabled = true;
   try {
+    if (f.id === "assignmentForm") {
+      await submitAssignment(f, fields);
+      return;
+    }
+    if (["courseForm", "renameForm"].includes(f.id)) {
+      await saveCourse(f, fields);
+      return;
+    }
     if (f.id === "editTimeForm") {
       const [h, m, sec] = fields.duration.split(":").map(Number);
       await changeTimer("edit", {
@@ -1136,6 +1357,8 @@ document.addEventListener("submit", async (e) => {
         return;
       await api("term", { name, start, end, skip, meetings });
       selected = today >= start && today <= end ? today : start;
+      if ($("#assignCourse") && !$("#assignTitle").value)
+        delete $("#assignCourse").dataset.key;
       view = "calendar";
       if (
         selected === start &&
@@ -1146,6 +1369,7 @@ document.addEventListener("submit", async (e) => {
         selected = plus(monday(start), 7);
     } else {
       if (!fields.title.trim()) throw Error("Give your task a name.");
+      Object.assign(fields, readEffort(fields));
       fields.due = fields.due || null;
       if (fields.start && fields.end <= fields.start)
         throw Error("Choose a later end time.");
