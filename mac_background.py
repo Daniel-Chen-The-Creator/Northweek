@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-LABEL = "local.northweek.planner"
+LABEL = "local.nortivation.planner"
+LEGACY_LABEL = "local.northweek.planner"
 
 
 def main():
@@ -16,18 +17,22 @@ def main():
         raise SystemExit("macOS only. Run python3 mac_background.py install or remove.")
     folder = Path.home() / "Library" / "LaunchAgents"
     file = folder / (LABEL + ".plist")
+    legacy = folder / (LEGACY_LABEL + ".plist")
     domain = f"gui/{os.getuid()}"
     if sys.argv[1] == "remove":
-        if file.exists():
-            subprocess.run(["launchctl", "bootout", domain, str(file)], check=False)
-            file.unlink()
-        print("Launch agent removed. Your planner data was kept.")
+        for path in (file, legacy):
+            if path.exists():
+                subprocess.run(["launchctl", "bootout", domain, str(path)], check=False)
+                path.unlink()
+        print("Nortivation startup removed. Your planner data was kept.")
         return
     python = ROOT / ".venv" / "bin" / "python"
     if not python.is_file():
         raise SystemExit("Run sh start.sh first.")
-    if file.exists():
-        raise SystemExit("Launch agent already exists. Remove it before reinstalling.")
+    if file.exists() or legacy.exists():
+        raise SystemExit(
+            "A planner startup job already exists. Run python3 mac_background.py remove before reinstalling."
+        )
     paths = [
         "/usr/local/bin",
         "/opt/homebrew/bin",
@@ -53,7 +58,7 @@ def main():
     with file.open("xb") as f:
         plistlib.dump(job, f)
     subprocess.run(["launchctl", "bootstrap", domain, str(file)], check=True)
-    print("Started. Open http://127.0.0.1:8765")
+    print("Nortivation started. Open http://127.0.0.1:8765")
 
 
 if __name__ == "__main__":
