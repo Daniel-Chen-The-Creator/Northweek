@@ -1375,6 +1375,120 @@ class CourseNotices(unittest.TestCase):
                 all(n["stale"] and not n["links"] for n in self.state()["markers"])
             )
 
+    def test_old_modules_do_not_leak_into_winter_week_three(self):
+        # Prior version dated any unmatched "Week 3" to this Monday.
+        self.term["start"] = "2026-12-28"
+        with store.db() as s:
+            s["term"] = self.term
+            s["canvasCourses"] += [
+                dict(id=13, code="DEF101H1 F LEC0101"),
+                dict(id=14, code="XYZ100 - All Sections"),
+                dict(id=15, code="ABC100H1 F LEC0101"),
+                dict(id=16, code="ABC100", termName="Fall 2026"),
+                dict(id=17, code="ABC100", end="2026-12-31T23:59:59-05:00"),
+            ]
+            s["courseNotices"] = {
+                "13:Module": dict(
+                    items=[
+                        dict(id=str(i), day="2027-01-11", links=[]) for i in range(5)
+                    ],
+                    source="Module",
+                    course="DEF101",
+                    error="",
+                    clipped=False,
+                    checked=self.clock,
+                    attempt=self.clock,
+                )
+            }
+        self.assertEqual(self.state()["markers"], [])
+        info = self.fetch(False)
+        self.assertEqual(info["courseIds"], [12])
+        self.assertFalse(info["issues"])
+        self.assertEqual(len(self.calls), 4)
+        self.assertTrue(all(n["course"] == self.course for n in info["markers"]))
+        self.assertFalse(self.u.same_course("XYZ101H1 F LEC0101", "DEF101H1 S LEC0101"))
+
+    def test_incompatible_section_has_no_guessed_monday(self):
+        n = self.parse("", title="Week 03 - No TUT9999", source="Module", stamp=None)[0]
+        self.assertTrue(n["review"])
+        self.assertIsNone(n["day"])
+        self.assertFalse(n["links"])
+        current = self.parse(
+            "", title="Week 03 - Tutorial reading", source="Module", stamp=None
+        )[0]
+        self.assertEqual(current["day"], "2027-01-19")
+        self.assertEqual(len(current["links"]), 2)
+
+    def test_course_scope_uses_offering_metadata_not_assignment_visibility(self):
+        def mock(request):
+            if request.url.path.endswith("/courses"):
+                self.assertEqual(request.url.params["include[]"], "term")
+                return httpx.Response(
+                    200,
+                    json=[
+                        dict(
+                            id=21,
+                            course_code="ABC100",
+                            term=dict(end_at="2026-12-20T10:00:00Z"),
+                        ),
+                        dict(
+                            id=22, course_code="ABC100", start_at="2027-05-10T12:00:00Z"
+                        ),
+                        dict(
+                            id=23, course_code="ABC100", term=dict(name="Winter 2027")
+                        ),
+                        dict(
+                            id=24,
+                            course_code="ABC100H1 Y",
+                            term=dict(name="Fall 2026 / Winter 2027"),
+                        ),
+                    ],
+                )
+            return httpx.Response(200, json=[dict(id=1, name="Essay")])
+
+        with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+            rows = c.CourseRows(client, "synthetic")
+        with store.db() as s:
+            server.apply_course_sync(s, rows, c.source_id(s))
+            self.assertEqual(len(s["tasks"]), 4)
+            self.assertFalse(s["alerts"])
+        self.assertEqual(self.state()["courseIds"], [23, 24])
+
+    def test_missing_timetable_and_reclassified_offering_block_old_cache(self):
+        self.assertTrue(self.fetch()["markers"])
+        with store.db() as s:
+            s["canvasCourses"][0]["termName"] = "Winter 2026"
+        self.assertFalse(self.state()["markers"])
+        self.calls.clear()
+        self.assertFalse(self.fetch()["markers"])
+        with store.db() as s:
+            s["canvasCourses"][0]["termName"] = "Winter 2027"
+            s["term"] = None
+        self.assertFalse(self.fetch()["markers"])
+        self.assertFalse(self.calls)
+        with store.db() as s:
+            s["term"] = self.term
+        self.assertFalse(self.state()["markers"])
+        self.assertTrue(self.fetch(False)["markers"])
+
+    def test_summer_half_sessions_and_other_schools(self):
+        roster = [dict(id=i, code="ABC100H1 " + tag) for i, tag in enumerate("FSY")]
+
+        def ids(start, end):
+            s = dict(
+                zone="America/Toronto",
+                term=dict(self.term, start=start, end=end),
+                canvasCourses=roster,
+            )
+            return [course["id"] for course in self.u.timetable_courses(s)]
+
+        self.assertEqual(ids("2027-05-01", "2027-06-30"), [0, 2])
+        self.assertEqual(ids("2027-07-01", "2027-08-31"), [1, 2])
+        self.assertEqual(ids("2027-05-01", "2027-08-31"), [0, 1, 2])
+        self.assertEqual(ids("2026-09-01", "2026-12-22"), [0, 2])
+        with patch.object(c, "CANVAS", "https://example.org"):
+            self.assertEqual(ids("2027-01-01", "2027-04-30"), [0, 1, 2])
+
     def test_announcement_fallback_and_html(self):
         n = self.parse(
             "<script>hidden</script><p>Welcome &amp; hello</p><a href='https://private.invalid'>See Canvas</a>"

@@ -261,7 +261,77 @@ def target(text, anchor, term):
 
 
 def course_codes(name):
-    return {a + b for a, b in COURSE.findall(name.upper())}
+    # Section labels such as LEC0101 recur across unrelated subjects.
+    return {
+        a + b
+        for a, b in COURSE.findall(name.upper())
+        if a not in ("LEC", "TUT", "PRA", "LAB", "SEM")
+    }
+
+
+def same_course(a, b):
+    return a.casefold() == b.casefold() or bool(course_codes(a) & course_codes(b))
+
+
+def in_session(course, start, end, zone):
+    """Reject incompatible offerings, even when the course code is reused."""
+    # A timetable may begin on the Monday before term, e.g. Dec 28 for
+    # January classes. Do not count a few days of overlap at the edges.
+    margin = min(timedelta(days=6), (end - start) // 2)
+    core_start, core_end = start + margin, end - margin
+    for field in ("start", "termStart", "end", "termEnd"):
+        try:
+            day = local_day(course.get(field), zone)
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            continue
+        if day and (
+            day > core_end if field in ("start", "termStart") else day < core_start
+        ):
+            return False
+    # Some schools supply a label but no dates. Use only unambiguous labels,
+    # allowing multi-term names like "Fall 2026 / Winter 2027" to pass.
+    label = course.get("termName") or ""
+    seasons = re.findall(r"\b(fall|autumn|winter|summer)\b", label.lower())
+    years = re.findall(r"\b20\d{2}\b", label)
+    if len(seasons) == len(years) == 1 and not re.search(r"\d\s*[-/]\s*\d", label):
+        first = {"fall": 9, "autumn": 9, "winter": 1, "summer": 5}[seasons[0]]
+        year = int(years[0])
+        if (core_end.year, core_end.month) < (year, first) or (
+            core_start.year,
+            core_start.month,
+        ) > (year, first + 3):
+            return False
+    if conn.CANVAS == conn.QUERCUS:
+        # U of T F/S identifies a half-session, including the two summer halves.
+        tags = set(
+            re.findall(r"\d{3,4}[HY]\d?[\s_-]+([FSY])\b", course["code"].upper())
+        )
+        if len(tags) == 1 and "Y" not in tags:
+            months = range(
+                core_start.month - 1,
+                12 * (core_end.year - core_start.year) + core_end.month,
+            )
+            eligible_months = (
+                {5, 6, 9, 10, 11, 12} if "F" in tags else {1, 2, 3, 4, 7, 8}
+            )
+            return any(m % 12 + 1 in eligible_months for m in months)
+    return True
+
+
+def timetable_courses(s):
+    """Scope derived notes to the saved timetable, independently of assignments."""
+    term = s.get("term")
+    if not term or not term["meetings"]:
+        return []
+    start, end = date.fromisoformat(term["start"]), date.fromisoformat(term["end"])
+    zone = ZoneInfo(s["zone"])
+    codes = {meeting["code"] for meeting in term["meetings"]}
+    return [
+        c
+        for c in s.get("canvasCourses", [])
+        if any(same_course(c["code"], code) for code in codes)
+        and in_session(c, start, end, zone)
+    ]
 
 
 def sections(text):
@@ -280,10 +350,7 @@ def match_classes(term, course, types, exact, week):
     result = []
     start = date.fromisoformat(term["start"])
     for i, m in enumerate(term["meetings"]):
-        if not (
-            course_codes(course) & course_codes(m["code"])
-            or course.casefold() == m["code"].casefold()
-        ):
+        if not same_course(course, m["code"]):
             continue
         if types and not any(
             (kind == "CLA" or kind == other) and (not n or n == num)
@@ -458,12 +525,14 @@ def interpret(doc, term, zone):
             unsure = True
         if unsure:
             links = []
+        # A week number alone does not identify Monday. Unmatched notes stay
+        # in Check without a calendar date until a meeting can be identified.
         day = (
             exact.isoformat()
             if exact
             else min(
                 (ref["day"] for ref in links),
-                default=week.isoformat() if week else posted,
+                default=None if week else posted,
             )
         )
         reason = (
@@ -686,7 +755,7 @@ def scan(force=False, stop=None):
         with db() as s:
             if not enabled(s):
                 return
-            courses = s.get("canvasCourses", [])
+            courses = timetable_courses(s)
             auth = s["auth"]["canvas"]
             if (
                 auth.get("developer")
@@ -713,6 +782,8 @@ def scan(force=False, stop=None):
                         return
                     slot = f"{course['id']}:{source}"
                     old = cache.get(slot, {})
+                    if old.get("offering") != course:
+                        old = {}
                     wait = (
                         conn.POLL if source == "Announcement" else max(900, conn.POLL)
                     )
@@ -752,6 +823,7 @@ def scan(force=False, stop=None):
                             )
                     entry.update(
                         attempt=int(time.time()),
+                        offering=course,
                         error=error,
                         course=course["code"],
                         source=source,
@@ -777,6 +849,7 @@ def public(s):
     if not auth:
         return None
     allowed = bool(auth.get("developer") or auth.get("courseUpdates"))
+    roster = {c["id"]: c for c in timetable_courses(s)}
     slots = s.get("courseNotices", {}) if enabled(s) else {}
     issues = []
     markers = []
@@ -787,6 +860,11 @@ def public(s):
     )
     limited = s.get("noticeRetry", 0) > time.time()
     for entry in slots.values():
+        # Filter before the first network request, including offline upgrades
+        # from versions whose cache had no offering metadata.
+        offering = entry.get("offering")
+        if not offering or roster.get(offering["id"]) != offering:
+            continue
         last = max(last, entry.get("checked", 0))
         if entry["error"] or entry["clipped"]:
             issues.append(
@@ -806,6 +884,7 @@ def public(s):
             )
     return dict(
         allowed=allowed,
+        courseIds=list(roster),
         on=enabled(s),
         checked=last,
         issues=issues,
