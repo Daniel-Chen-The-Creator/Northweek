@@ -1078,15 +1078,12 @@ function settings() {
     "Atikokan",
     "Resolute",
   ].map((x) => "America/" + x);
-  const integration = (name, type, details) =>
-    `<section><b>${name}</b><p>${details}</p>${s[type] ? button("disconnect", "", "Disconnect", "outline", type) : s[type === "gmail" ? "canGmail" : "canCanvas"] ? button("connect", "", "Connect " + name, "primary", type) : type === "gmail" ? button("googleSetup", "", "Set up Google", "outline") : "<small>Use the private calendar link below. For full access, see the Canvas setup in README.</small>"}</section>`;
   modal(
     "Settings",
     `<div class="settings"><label>Campus time zone<select id="zone">${zones.map((z) => `<option ${z === s.zone ? "selected" : ""}>${z}</option>`).join("")}</select></label>
+ ${reminderSettings()}
  ${schoolStatus()}
  ${!s.canvas ? `<section><b>Private calendar feed</b><p>In Quercus, open Calendar → Calendar Feed. Paste your private .ics link below. Dated items only. Keep this link secret.</p>${s.customFeed ? button("removeFeed", "", "Remove feed", "outline") : `<form id="feedForm"><input type="password" name="url" required maxlength="4096" aria-label="Calendar link" autocomplete="off" placeholder="${esc(s.canvasHost)}/…ics"><button class="outline">Connect calendar feed</button></form>`}</section>` : ""}
- ${integration("Gmail", "gmail", s.gmail ? "Sending alerts to " + esc(s.gmail) : "Email new items, deadline changes and 72-hour reminders to yourself. Enable the Gmail API in your Google project for sending. No inbox access.")}
- <section><b>Desktop alerts</b><p>With this page open, show alerts on this device.</p>${button("desktop", "", "Notification" in window && Notification.permission === "granted" && localStorage.desktop ? "Turn off" : "Enable alerts", "outline")}</section>
  <section><b>ChatGPT via Codex</b><p>${s.codex ? "CLI found. Use codex login in your terminal to sign in with ChatGPT." : "Install @openai/codex and run codex login, or copy the prompt from AI planner."}</p></section>
  <section><b>Share Northweek</b><p>Send a friend the public app. Their download starts with an empty planner. Your data stays on this computer.</p><div class="row wrap">${button("share", "", "Copy download link", "outline")}${link(downloadURL, "Download ZIP")}</div></section>
  <section><b>Timetable & data</b><p>Local storage · one active term. Save a calendar snapshot before replacing your timetable.</p><div class="row wrap">${button("edit", "edit", "Edit classes", "outline")}${button("import", "upload", "Import", "outline")}${button("ics", "download", "Export .ics", "outline")}</div></section></div>`,
@@ -1137,54 +1134,179 @@ for (const kind of ["dragover", "dragleave", "drop"]) {
     drop.classList.toggle("dragging", kind === "dragover");
     if (kind === "drop") {
       if (e.dataTransfer.files.length !== 1)
-        return toast("Choose one timetable at a time.");
+        return toast("Choose one file at a time.");
+      if (drop.htmlFor === "googleFile")
+        return googleFile(e.dataTransfer.files[0]);
       importFile(e.dataTransfer.files[0]).catch((err) => toast(err.message));
     }
   });
+}
+function desktopOn() {
+  return (
+    "Notification" in window &&
+    Notification.permission === "granted" &&
+    !!localStorage.desktop
+  );
+}
+function reminderSettings() {
+  const on = desktopOn(),
+    email = s.gmail || s.appleMail;
+  const mac = s.canApple && !s.canGmail;
+  return `<section class="reminders">
+  <div class="row between wrap"><b>Study reminders</b><span class="notifyBadge">72h before due</span></div>
+  <p>Get notified about new work and deadline changes, too.</p>
+  <div class="channel">
+    <div class="row wrap between"><strong>Desktop alerts</strong>
+      ${button("desktop", on ? "check" : "bell", on ? "Turn off" : "Enable alerts", on ? "outline" : "primary")}
+    </div>
+    <small>${on ? "On · Keep this tab open." : "No account needed. Keep this tab open."}</small>
+  </div>
+  <div class="channel">
+    ${
+      email
+        ? `<strong>Email via ${s.appleMail ? "Apple Mail" : "Gmail"}</strong>
+        <p>${esc(email)}</p>
+        <div class="row wrap">${button("mailTest", "", "Send test email", "outline")}${button("disconnect", "", "Disconnect", "text", s.appleMail ? "apple" : "gmail")}</div>
+        <small role="status" id="mailStatus">${esc(s.mailError || "Keep Northweek running. You can close this tab.")}</small>`
+        : `<strong>Email reminders</strong>
+       <p>${mac ? "Use an account already in Mail, including Gmail. Allow your Mac to control Mail when asked." : s.canGmail ? "Allow Google to send reminders to your own address. No inbox access." : "Send reminders to your own Gmail address."}</p>
+       <div class="row wrap">
+       ${mac ? button("appleList", "", "Use Apple Mail", "outline") : ""}
+       ${s.canGmail ? button("connect", "", "Connect Gmail", "outline", "gmail") : button("googleSetup", "", mac ? "Google setup" : "Set up Gmail", mac ? "text" : "outline", "gmail")}
+       ${s.canApple && !mac ? button("appleList", "", "Use Apple Mail", "text") : ""}
+       </div>`
+    }
+  </div>
+  ${s.localGoogle && !s.gmail ? `<details><summary>Google settings</summary>${button("resetGoogle", "", "Forget imported Google file", "text")}</details>` : ""}
+  </section>`;
+}
+async function appleList() {
+  modal(
+    "Email with Apple Mail",
+    `<div id="mailChooser" role="status"><p>Looking for your accounts…</p><p>Allow macOS to control Mail if asked. Northweek checks account addresses without reading your inbox.</p></div>`,
+  );
+  const chooser = $("#mailChooser");
+  let addresses = [],
+    error = "";
+  try {
+    addresses = await api("mail/accounts", {});
+  } catch (err) {
+    error = err.message;
+  }
+  if (!dialog.open || !chooser.isConnected) return;
+  if (!addresses.length) {
+    chooser.innerHTML = `<p>${esc(error || "Open Mail → Add Account on your Mac. Sign in to your email there, then try again.")}</p><div class="row wrap">${button("appleList", "sync", "Try again", "primary")}${button("settings", "", "Back", "outline")}</div>`;
+    return;
+  }
+  chooser.innerHTML = `<form id="appleForm">
+    <label>Send reminders to yourself<select name="address" required>
+      ${addresses.length > 1 ? '<option value="">Choose your account</option>' : ""}
+      ${addresses.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join("")}
+    </select></label>
+    <p>Mail will send course names, task titles and due dates to this same address. Keep your Mac awake and Northweek running.</p>
+    <div class="row wrap"><button class="primary">Enable email reminders</button>${button("settings", "", "Back", "outline")}</div>
+  </form>`;
 }
 function account() {
   const identity = s.identity;
   modal(
     identity ? "My account" : "Sign in",
-    `<p>${identity ? "Signed in with " + esc(identity.provider) + " · " + esc(identity.label) : "Optional. You can use your calendar and timer without an account."}</p>
- <div class="loginButtons">${
-   identity
-     ? button("logout", "", "Sign out", "outline")
-     : button("login", "", "Continue with ChatGPT", "chatButton", "chatgpt") +
-       button(
-         s.canGmail ? "login" : "googleSetup",
-         "",
-         s.canGmail ? "Continue with Google" : "Set up Google sign-in",
-         "outline",
-         "google",
-       )
- }</div>
- <p>One local planner on this computer. Signing in verifies your identity. It does not sync, lock or switch your data.</p>
- <p>Use Settings to connect Gmail reminders or set up ChatGPT study plans separately.</p>${button("settings", "settings", "Settings", "text")}`,
+    `<p>${identity ? "Signed in with " + esc(identity.provider) + " · " + esc(identity.label) : "Your planner works without an account."}</p>
+    <div class="loginButtons">${
+      identity
+        ? button("logout", "", "Sign out", "outline")
+        : button(
+            "login",
+            "",
+            "Continue with ChatGPT",
+            "chatButton",
+            "chatgpt",
+          ) +
+          button(
+            s.canGmail ? "login" : "googleSetup",
+            "",
+            s.canGmail ? "Continue with Google" : "Google sign-in",
+            "outline",
+            "google",
+          )
+    }</div>
+    <p>Signing in verifies your identity on this computer. Your data stays in one local planner.</p>
+    ${button("settings", "bell", "Manage reminders", "text")}`,
   );
 }
-function setupGoogle() {
+function setupGoogle(purpose) {
+  const mail = purpose === "gmail";
   modal(
-    "Set up Google sign-in",
-    `<p>One-time setup on this computer. Use your own Google Cloud OAuth client.</p><ol><li>${link("https://console.cloud.google.com/auth/clients", "Create a web application client")} in your project. Add your email as a test user if needed.</li><li>Under Authorized redirect URIs, add these two addresses.<pre>http://127.0.0.1:8765/callback/google
-http://127.0.0.1:8765/callback/gmail</pre></li><li>Download the client JSON and choose it here. Only its client ID and secret are saved on this device.</li></ol><label>Choose Google client JSON<input id="googleFile" type="file" accept=".json"></label>`,
+    mail ? "Connect Gmail" : "Google sign-in",
+    `<div class="googleImport">
+    <p>${mail ? "Allow Gmail to send you reminders. Northweek won’t read your inbox." : "Use Google to verify your email. This won’t turn on email reminders."}</p>
+    <label class="drop" for="googleFile">${icon("upload")}<strong>Choose Google file</strong>
+      <span>Drop your Google client JSON here to continue</span>
+      <input id="googleFile" type="file" data-purpose="${mail ? "gmail" : "google"}" accept=".json,application/json">
+    </label>
+    <small>One-time setup. Your client details stay on this computer.</small>
+    <div id="googleProblem" role="alert"></div>
+    <details><summary>Where do I get the file?</summary>
+    <ol>
+      <li>Open ${link("https://console.cloud.google.com/auth/clients", "Google Cloud")}. Select your project. If prompted, complete the setup and add your email as a test user.</li>
+      <li>Choose <b>Create client → Desktop app</b>. Name it Northweek and download the JSON file. No redirect addresses to type.</li>
+      ${mail ? `<li>${link("https://console.cloud.google.com/apis/library/gmail.googleapis.com", "Enable Gmail API")} in the same project.</li>` : ""}
+    </ol></details>
+    <div class="row wrap">${button(mail ? "settings" : "account", "left", "Back", "text")}${mail && s.canApple ? button("appleList", "", "Use Apple Mail instead", "text") : mail ? button("settings", "", "Use desktop alerts", "text") : ""}</div></div>`,
   );
+}
+async function startGoogle(purpose) {
+  const data = await api(
+    purpose === "gmail" ? "connect/gmail" : "login/google",
+    {},
+  );
+  sessionStorage.googlePurpose = purpose;
+  location.assign(data.url);
 }
 async function googleFile(file) {
-  if (file.size > 64000) throw Error("Choose a Google OAuth web client JSON.");
-  let obj;
+  const input = $("#googleFile"),
+    problem = $("#googleProblem");
+  if (!input || input.disabled) return;
+  const purpose = input.dataset.purpose;
+  input.value = "";
+  input.disabled = true;
+  problem.textContent = "";
   try {
-    obj = JSON.parse(await file.text()).web;
-  } catch {}
-  if (!obj?.client_id || !obj.client_secret)
-    throw Error("Choose a Google OAuth web client JSON.");
-  await api("google-client", {
-    client_id: obj.client_id,
-    client_secret: obj.client_secret,
-  });
-  await refresh();
-  account();
-  toast("Ready. Continue with Google.");
+    let json;
+    if (file.size <= 64000) {
+      try {
+        json = JSON.parse(await file.text());
+      } catch {}
+    }
+    if (!input.isConnected || !dialog.open) return;
+    const obj = json?.installed || json?.web;
+    if (!obj?.client_id || !obj.client_secret)
+      throw Error(
+        "Choose the original Desktop app or Web application JSON from Google Cloud.",
+      );
+    const callback = location.origin + "/callback/" + purpose;
+    if (
+      !json.installed &&
+      Array.isArray(obj.redirect_uris) &&
+      !obj.redirect_uris.includes(callback)
+    )
+      throw Error(
+        "For this web client, add " +
+          callback +
+          " in Google Cloud and download the updated file. Or choose a Desktop app client.",
+      );
+    await api("google-client", {
+      client_id: obj.client_id,
+      client_secret: obj.client_secret,
+      desktop: !!json.installed,
+    });
+    await refresh();
+    if (!dialog.open || !input.isConnected) return;
+    await startGoogle(purpose);
+  } catch (err) {
+    problem.textContent = err.message;
+    input.disabled = false;
+  }
 }
 
 function defaults(name) {
@@ -1364,11 +1486,35 @@ async function act(b) {
     dialog.close();
     return toast("Signed out. Your local planner stays on this device.");
   }
+  if (a === "login" && id === "google") return startGoogle(id);
+  if (a === "appleList") return appleList();
+  if (a === "mailTest") {
+    const msg = $("#mailStatus");
+    msg.textContent = "Requesting a test email…";
+    try {
+      await api("mail/test", {});
+      msg.textContent = "Test requested. Check your inbox or Sent folder.";
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+    return;
+  }
+  if (a === "resetGoogle") {
+    if (
+      !confirm(
+        "Remove this local Google configuration? Your planner and signed-in profile will stay.",
+      )
+    )
+      return;
+    await api("google-client/remove", {});
+    await refresh();
+    return settings();
+  }
   if (a === "login") {
     location.assign((await api("login/" + id, {})).url);
     return;
   }
-  if (a === "googleSetup") return setupGoogle();
+  if (a === "googleSetup") return setupGoogle(id);
   if (a === "slot") {
     const [day, time] = id.split("T");
     return taskForm(null, day, time);
@@ -1528,6 +1674,7 @@ async function act(b) {
     await refresh();
     return settings();
   }
+  if (a === "connect" && id === "gmail") return startGoogle(id);
   if (a === "connect") {
     location.href = (await api("connect/" + id, {})).url;
     return;
@@ -1537,7 +1684,9 @@ async function act(b) {
       !confirm(
         id === "canvas"
           ? "Remove synced tasks and disconnect Canvas? A configured calendar feed will resume."
-          : "Stop Gmail alerts and forget the local token?",
+          : id === "apple"
+            ? "Stop future Apple Mail reminders?"
+            : "Stop Gmail alerts and forget the local token?",
       )
     )
       return;
@@ -1639,6 +1788,12 @@ document.addEventListener("submit", async (e) => {
   const b = e.submitter;
   if (b) b.disabled = true;
   try {
+    if (f.id === "appleForm") {
+      await api("mail/apple", fields);
+      await refresh();
+      if (dialog.open && f.isConnected) settings();
+      return toast("Email reminders enabled. Send a test to check delivery.");
+    }
     if (f.id === "localEffort") {
       await api(
         "effort/" + encodeURIComponent(f.dataset.id),
@@ -1784,10 +1939,19 @@ document.addEventListener("visibilitychange", () => {
 refresh()
   .then(() => {
     if (location.hash) {
+      const purpose = sessionStorage.googlePurpose;
+      delete sessionStorage.googlePurpose;
+      const connected = location.hash === "#connected";
+      if (purpose === "gmail") settings();
+      if (purpose === "google" && !connected) account();
       toast(
-        location.hash === "#connected"
-          ? "Account connected"
-          : "Sign-in failed or was cancelled. Check the account setup in README and try again.",
+        connected
+          ? purpose === "gmail" && s.gmail
+            ? "Gmail connected. Try a test email."
+            : "Account connected"
+          : purpose === "gmail"
+            ? "Gmail was not connected. Allow sending and check the Gmail API, then retry."
+            : "Sign-in cancelled or unsuccessful. Please try again.",
       );
       history.replaceState(null, "", "/");
     }
