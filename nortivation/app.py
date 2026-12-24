@@ -174,7 +174,7 @@ async def local_only(request: Request, call_next):
     if h.get("host") != "127.0.0.1:8765":
         return Response(status_code=403)
     if request.url.path.startswith("/api/"):
-        if h.get("x-northweek") != "1" or h.get("origin", conn.ORIGIN) != conn.ORIGIN:
+        if h.get("x-nortivation") != "1" or h.get("origin", conn.ORIGIN) != conn.ORIGIN:
             return Response(status_code=403)
     if request.method == "POST":
         length = h.get("content-length", "")
@@ -855,7 +855,9 @@ def login(provider: Literal["chatgpt", "google"]):
         url, attempt = conn.begin_login(provider, key, s)
         attempts[provider] = (key, now() + 600, attempt)
     res = JSONResponse({"url": url})
-    res.set_cookie("nw_signin", key, httponly=True, samesite="lax", max_age=600)
+    res.set_cookie(
+        "nortivation_signin", key, httponly=True, samesite="lax", max_age=600
+    )
     return res
 
 
@@ -871,7 +873,11 @@ def identity_callback(
     provider = "chatgpt" if request.url.path == "/auth/callback" else "google"
     with login_lock:
         saved = attempts.get(provider)
-        if not saved or saved[0] != state or request.cookies.get("nw_signin") != state:
+        if (
+            not saved
+            or saved[0] != state
+            or request.cookies.get("nortivation_signin") != state
+        ):
             return RedirectResponse("/#failed")
         attempts.pop(provider)
         ok = False
@@ -882,7 +888,7 @@ def identity_callback(
             except Exception:
                 pass
     res = RedirectResponse("/#connected" if ok else "/#failed")
-    res.delete_cookie("nw_signin")
+    res.delete_cookie("nortivation_signin")
     return res
 
 
@@ -899,9 +905,9 @@ def desktop_return(request: Request, state: str = "", code: str = "", error: str
     # Desktop clients redirect to the loopback root. Check state AND the
     # corresponding browser cookie in the usual callback for each flow.
     if state and (code or error):
-        if state == request.cookies.get("nw_gmail"):
+        if state == request.cookies.get("nortivation_gmail"):
             return callback(request, "gmail", state, code, error)
-        if state == request.cookies.get("nw_signin"):
+        if state == request.cookies.get("nortivation_signin"):
             return identity_callback(request, state, code, error=error)
         return RedirectResponse("/#failed")
     return FileResponse(Path(__file__).parent / "web" / "index.html")
@@ -927,7 +933,7 @@ def connect(provider: Provider):
         flows[provider] = (key, now() + 600, verifier, redirect)
         res = JSONResponse({"url": conn.authorize(provider, key, verifier, redirect)})
         res.set_cookie(
-            "nw_" + provider, key, httponly=True, max_age=600, samesite="lax"
+            "nortivation_" + provider, key, httponly=True, max_age=600, samesite="lax"
         )
         return res
 
@@ -945,7 +951,7 @@ def callback(
         if (
             not saved
             or saved[0] != state
-            or request.cookies.get("nw_" + provider) != state
+            or request.cookies.get("nortivation_" + provider) != state
         ):
             return RedirectResponse("/#failed")
         flows.pop(provider)
@@ -975,7 +981,7 @@ def callback(
             except Exception:
                 pass
         res = RedirectResponse(target)
-        res.delete_cookie("nw_" + provider)
+        res.delete_cookie("nortivation_" + provider)
         return res
 
 
