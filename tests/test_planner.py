@@ -1114,3 +1114,328 @@ class QuercusDeveloper(unittest.TestCase):
             ("New title", 2.25, "High"),
         )
         self.assertEqual(work["week"], "2027-01-11")
+
+
+class CourseNotices(unittest.TestCase):
+    def setUp(self):
+        self.u = server.updates
+        self.zone = self.u.ZoneInfo("America/Toronto")
+        self.term = dict(
+            name="Winter",
+            start="2027-01-04",
+            end="2027-04-10",
+            skip=[],
+            meetings=[
+                dict(
+                    code="ABC100H1",
+                    section=sec,
+                    day=d,
+                    start="09:00",
+                    end="10:00",
+                    repeat=repeat,
+                    room="X",
+                )
+                for sec, d, repeat in [
+                    ("LEC0101", 0, 1),
+                    ("TUT0101", 1, 1),
+                    ("TUT0201", 2, 1),
+                    ("PRA0101", 3, 3),
+                ]
+            ],
+        )
+        self.course = "20271-ABC100H1-S"
+        self.posted = "2027-01-11T10:00:00Z"
+        self.today = self.u.date(2027, 1, 11)
+        self.clock = datetime(2027, 1, 11, 18, tzinfo=timezone.utc).timestamp()
+        self.enterContext(patch.object(c.time, "time", return_value=self.clock))
+        self.enterContext(patch.object(c, "CANVAS", c.QUERCUS))
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.enterContext(patch.object(store, "HOME", Path(temp.name)))
+        self.client = TestClient(
+            server.app, base_url=c.ORIGIN, headers={"X-Northweek": "1"}
+        )
+        with store.db() as s:
+            s["term"] = self.term
+            s["auth"]["canvas"] = dict(
+                user="77",
+                host=c.CANVAS,
+                courseUpdates=True,
+                access="synthetic-access",
+                expires=self.clock + 900,
+            )
+            s["canvasCourses"] = [dict(id=12, code=self.course)]
+        self.calls = []
+        self.announcements = [
+            dict(
+                id=22,
+                context_code="course_12",
+                title="News",
+                message="<p>No tutorials this week.</p>",
+                posted_at=self.posted,
+            )
+        ]
+        self.status = 200
+
+    def parse(self, text, title="Notice", source="Announcement", **overrides):
+        doc = dict(
+            title=title,
+            source=source,
+            stamp=self.posted,
+            body=text,
+            course=self.course,
+            url="https://example.org/",
+        )
+        return list(self.u.interpret({**doc, **overrides}, self.term, self.zone))
+
+    def test_week_and_section(self):
+        notice = self.parse("No TUT0101 this week.")[0]
+        self.assertEqual(notice["links"], [dict(day="2027-01-12", index=1)])
+        self.assertEqual(notice["kind"], "Class change")
+        self.assertEqual(len(self.parse("No tutorials this week.")[0]["links"]), 2)
+        self.assertFalse(self.parse("No TUT0301 this week.")[0]["links"])
+        self.assertFalse(
+            self.parse("No tutorials this week.", course="DEF100")[0]["links"]
+        )
+        self.assertTrue(
+            self.parse("There will be no practical sessions in Week 2.")[0]["links"]
+        )
+        self.assertFalse(self.parse("No labs in Week 3.")[0]["links"])
+        self.term["skip"] = ["2027-01-12"]
+        self.assertFalse(self.parse("No TUT0101 this week.")[0]["links"])
+
+    def test_dates_and_sunday_boundary(self):
+        for stamp in [
+            "January 12th, 2027",
+            "2027-01-12",
+            "12 Jan 2027",
+            "tomorrow",
+            "Tuesday",
+        ]:
+            with self.subTest(stamp=stamp):
+                mark = self.parse(f"Tutorial is cancelled {stamp}.")[0]
+                self.assertEqual(mark["links"], [dict(day="2027-01-12", index=1)])
+        self.assertEqual(
+            self.parse("No TUT0101 this week.", stamp="2027-01-11T03:01:00Z")[0]["day"],
+            "2027-01-05",
+        )
+        self.assertEqual(self.parse("No TUT0101 next week.")[0]["day"], "2027-01-19")
+        self.assertTrue(self.parse("No labs Feb 30.")[0]["review"])
+
+    def test_ambiguous_or_missing_never_cancels(self):
+        for msg in [
+            "This week's tutorial is not cancelled.",
+            "If lectures are cancelled this week, check here.",
+            "No tutorial solutions this week.",
+            "No lab report due this week.",
+            "No labs January 12 and January 19.",
+            "Will this week's lab be cancelled?",
+            "No tutorial this week except TUT0101.",
+            "No tutorials on 01/12/27.",
+        ]:
+            with self.subTest(msg=msg):
+                self.assertFalse(
+                    any(n["kind"] == "Class change" for n in self.parse(msg))
+                )
+        self.assertFalse(self.parse("", title="Tutorials", source="Page"))
+        self.assertFalse(
+            self.parse("No tutorials this week.", source="Page")[0]["links"]
+        )
+        self.assertFalse(
+            self.parse("No tutorials in Week 1.", stamp="2026-09-02T10:00:00Z")[0][
+                "links"
+            ]
+        )
+
+    def test_table_topics_and_tasks(self):
+        marks = self.parse(
+            "<table><tr><td>Week 2</td><td>None</td></tr><tr><td>Week 3</td><td>Bring a laptop</td></tr></table>",
+            title="Tutorials",
+            source="Page",
+        )
+        self.assertEqual([m["kind"] for m in marks], ["Class change", "Prepare"])
+        self.assertEqual([m["day"] for m in marks], ["2027-01-12", "2027-01-19"])
+        self.assertEqual(
+            self.parse("We will cover matrices in this week's lecture.")[0]["links"],
+            [{"day": "2027-01-11", "index": 0}],
+        )
+        self.assertEqual(
+            self.parse("Bring your manual to the next practical.")[0]["day"],
+            "2027-01-14",
+        )
+        self.assertEqual(
+            self.parse("Read chapter 7 before lecture.", title="Week 2")[0]["day"],
+            "2027-01-11",
+        )
+
+    def test_separate_session_columns_and_empty_cells(self):
+        notes = self.parse(
+            "<table><tr><th>Week</th><th>Lecture</th><th>Tutorial</th>"
+            "<th>Practical</th><th>Reading</th></tr>"
+            "<tr><td>2</td><td>Matrices</td><td><p>None</p></td>"
+            "<td>Bring your kit</td><td>None</td></tr>"
+            "<tr><td>3</td><td></td><td> </td><td>—</td><td></td></tr></table>",
+            title="Schedule",
+            source="Page",
+        )
+        self.assertEqual(
+            [n["kind"] for n in notes], ["Topic", "Class change", "Prepare"]
+        )
+        self.assertEqual(
+            [[link["index"] for link in n["links"]] for n in notes], [[0], [1, 2], [3]]
+        )
+        self.assertEqual(
+            self.parse("", title="Week 2 · Matrices", source="Module", stamp=None)[0][
+                "kind"
+            ],
+            "Topic",
+        )
+
+    def test_old_results_are_saved_but_detached(self):
+        self.fetch()
+        with patch.object(
+            c.time, "time", return_value=self.clock + max(7200, 4 * c.POLL)
+        ):
+            self.assertTrue(
+                all(n["stale"] and not n["links"] for n in self.state()["markers"])
+            )
+
+    def test_announcement_fallback_and_html(self):
+        n = self.parse(
+            "<script>hidden</script><p>Welcome &amp; hello</p><a href='https://private.invalid'>See Canvas</a>"
+        )[0]
+        self.assertEqual((n["kind"], n["day"]), ("Announcement", "2027-01-11"))
+        self.assertNotIn("private", str(n))
+        self.assertNotIn("hidden", str(n))
+        self.assertIn("Welcome & hello", n["excerpt"])
+
+    def mock(self, request):
+        self.assertEqual(request.method, "GET")
+        self.assertEqual(request.url.host, "q.utoronto.ca")
+        self.assertEqual(request.headers["Authorization"], "Bearer synthetic-access")
+        self.calls.append(request.url.path)
+        path = request.url.path
+        if path.endswith("announcements"):
+            self.assertEqual(request.url.params["context_codes[]"], "course_12")
+            return httpx.Response(self.status, json=self.announcements)
+        if path.endswith("modules"):
+            self.assertEqual(
+                request.url.params.get_list("include[]"), ["items", "content_details"]
+            )
+            return httpx.Response(
+                200,
+                json=[
+                    dict(name="Week 2", id=2, items_count=1),
+                    dict(name="No labs in Week 2", state="locked", id=4),
+                ],
+            )
+        if path.endswith("/modules/2/items"):
+            return httpx.Response(
+                200, json=[dict(id=40, type="Page", title="Lecture topic: forces")]
+            )
+        if path.endswith("/pages"):
+            self.assertEqual(request.url.params["include[]"], "body")
+            return httpx.Response(
+                200,
+                json=[
+                    dict(
+                        url="lab",
+                        title="Practicals",
+                        body="<p>Week 2: Bring your laptop</p>",
+                    ),
+                    dict(
+                        url="ignore",
+                        title="Secret",
+                        published=False,
+                        body="No tutorial in Week 2",
+                    ),
+                ],
+            )
+        raise AssertionError(str(path))
+
+    def fetch(self, force=True):
+        real = httpx.Client
+        with patch.object(
+            c.httpx,
+            "Client",
+            side_effect=lambda **kw: real(
+                transport=httpx.MockTransport(self.mock), **kw
+            ),
+        ):
+            self.u.scan(force)
+        return self.state()
+
+    def state(self):
+        response = self.client.get("/api/state")
+        self.assertNotIn("synthetic-access", response.text)
+        return response.json()["courseUpdates"]
+
+    def test_refresh_replace_hidden_and_clear(self):
+        result = self.fetch()
+        self.assertFalse(result["issues"])
+        self.assertEqual(len(result["markers"]), 3)
+        self.assertEqual(
+            {m["source"] for m in result["markers"]}, {"Announcement", "Page", "Module"}
+        )
+        self.assertTrue(
+            all(
+                m["url"].startswith(c.CANVAS + "/courses/12/")
+                for m in result["markers"]
+            )
+        )
+        old = result["markers"][0]
+        self.calls = []
+        self.fetch(False)
+        self.assertEqual(self.calls, [])
+        self.client.post(
+            "/api/course-updates", json={"action": "hide", "marker": old["id"]}
+        ).raise_for_status()
+        self.assertEqual(len(self.fetch()["markers"]), 2)
+        self.announcements[0]["message"] = "No lectures this week."
+        self.assertEqual(len(self.fetch()["markers"]), 3)
+        self.client.post(
+            "/api/course-updates", json={"action": "restore"}
+        ).raise_for_status()
+        self.announcements = []
+        self.assertEqual(len(self.fetch()["markers"]), 2)
+        self.assertEqual(self.client.get("/api/state").json()["tasks"], {})
+        self.client.post("/api/disconnect/canvas").raise_for_status()
+        self.assertIsNone(self.state())
+        with store.db() as s:
+            self.assertNotIn("courseNotices", s)
+
+    def test_independent_failures_never_change_timetable(self):
+        self.fetch()
+        self.status = 403
+        info = self.fetch()
+        self.assertEqual(len(info["issues"]), 1)
+        self.assertTrue(info["markers"][0]["stale"])
+        self.assertFalse(info["markers"][0]["links"])
+        self.assertFalse(info["markers"][1]["stale"])
+        self.assertEqual(self.client.get("/api/state").json()["term"], self.term)
+        self.status = 429
+        self.assertTrue(self.fetch()["limited"])
+        self.calls = []
+        self.fetch()
+        self.assertFalse(self.calls)
+
+    def test_disable_and_restricted_oauth(self):
+        self.fetch()
+        self.client.post(
+            "/api/course-updates", json={"action": "off"}
+        ).raise_for_status()
+        self.calls = []
+        self.assertFalse(self.fetch()["markers"])
+        self.assertFalse(self.calls)
+        with store.db() as s:
+            s["auth"]["canvas"].pop("courseUpdates")
+        self.assertFalse(self.state()["allowed"])
+        self.assertEqual(
+            self.client.post("/api/course-updates", json={"action": "on"}).status_code,
+            409,
+        )
+        with patch.object(c, "COURSE_UPDATES", True):
+            self.assertIn(
+                "/api/v1/announcements",
+                parse_qs(urlparse(c.authorize("canvas", "test")).query)["scope"][0],
+            )
