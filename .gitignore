@@ -22,5 +22,6 @@ credentials*.json
 client_secret*.json
 token*.json
 *.pem
+.nortivation/
 .northweek/
 data/
