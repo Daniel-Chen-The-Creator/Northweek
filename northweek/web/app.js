@@ -749,10 +749,13 @@ function render() {
     ) +
     button("settings", "settings", "", "square", "", "Settings") +
     button("account", "", s.identity ? "My account" : "Sign in", "account");
-  $("#banner").innerHTML = [s.error, s.mailError]
-    .filter(Boolean)
-    .map((e) => '<div class="error">' + esc(e) + "</div>")
-    .join("");
+  const warning = schoolWarning();
+  $("#banner").innerHTML =
+    warning +
+    [warning ? "" : s.error, s.mailError]
+      .filter(Boolean)
+      .map((e) => '<div class="error">' + esc(e) + "</div>")
+      .join("");
   const start = monday(selected),
     calendarView = view === "calendar";
   const pager = `<div class="row pager">${button("prev", "left", "", "square", "", "Previous week")}${button("next", "right", "", "square", "", "Next week")}${button("today", "", "Today", "outline")}</div>`;
@@ -884,7 +887,7 @@ function taskRow(t, compact = false) {
   const timed = t.block
     ? pretty(t.block.day) + " · " + t.block.start + "–" + t.block.end
     : "";
-  return `<div class="taskRow ${compact ? "compact" : ""} ${hue(t.course)} ${t.done ? "finished" : ""}"><button class="check" type="button" data-act="toggle" data-id="${t.id}" aria-label="${t.done ? "Reopen" : "Complete"} ${esc(t.title)}" ${t.submitted ? "disabled" : ""}>${t.done ? icon("check") : ""}</button><button type="button" data-act="task" data-id="${t.id}" class="taskMeta"><b>${esc(t.title)}</b><span><em>${esc(t.course)}</em><small class="${late || d === today ? "hot" : ""}">${timed}${timed && label ? " · " : ""}${late ? "Overdue · " : label ? "Due " : ""}${label}</small>${t.estimatedHours ? `<small>${esc(t.estimatedHours)}h est.</small>` : ""}${t.priority && t.priority !== "Normal" ? `<small class="rank ${t.priority === "High" ? "urgent" : ""}">${esc(t.priority)}</small>` : ""}</span></button><small data-spent="${t.id}"></small>${t.done ? "" : button("focusRow", running ? "pause" : "play", "", "focusRow", t.id, (running ? "Pause " : "Time ") + t.title)}</div>`;
+  return `<div class="taskRow ${compact ? "compact" : ""} ${hue(t.course)} ${t.done ? "finished" : ""}"><button class="check" type="button" data-act="toggle" data-id="${t.id}" aria-label="${t.done ? "Reopen" : "Complete"} ${esc(t.title)}" ${t.submitted ? "disabled" : ""}>${t.done ? icon("check") : ""}</button><button type="button" data-act="task" data-id="${t.id}" class="taskMeta"><b>${esc(t.title)}</b><span><em>${esc(t.course)}</em><small class="${late || d === today ? "hot" : ""}">${timed}${!t.due && t.source === "Canvas" ? "No deadline" : ""}${timed && label ? " · " : ""}${late ? "Overdue · " : label ? "Due " : ""}${label}</small>${t.submissionStatus ? `<small class="rank ${t.submissionStatus === "Missing" ? "urgent" : ""}">${esc(t.submissionStatus)}</small>` : ""}${t.estimatedHours ? `<small>${esc(t.estimatedHours)}h est.</small>` : ""}${t.priority && t.priority !== "Normal" ? `<small class="rank ${t.priority === "High" ? "urgent" : ""}">${esc(t.priority)}</small>` : ""}</span></button><small data-spent="${t.id}"></small>${t.done ? "" : button("focusRow", running ? "pause" : "play", "", "focusRow", t.id, (running ? "Pause " : "Time ") + t.title)}</div>`;
 }
 function taskPage() {
   return `<div class="card pane"><div class="row between wrap"><div class="switch">${["Open", "Today", "Next 7 days", "Done"].map((f) => button("filter", "", f, f === filter ? "on" : "", f)).join("")}</div><input id="search" type="search" placeholder="Find a task or course" value="${esc(search)}" aria-label="Find task"></div><div id="results">${results()}</div></div>`;
@@ -936,7 +939,8 @@ function taskForm(t, day = selected, time = "09:00") {
   if (t && t.source !== "local") {
     modal(
       t.title,
-      `<p>${esc(t.course)} · ${esc(t.source)}</p><p>${t.due ? local(t.due).replace("T", " ") + " · " + s.zone : "No deadline"}</p>${t.url ? link(t.url, "Open assignment") : ""}<p>${t.submitted ? "Submitted or graded in Canvas." : "Completion is local only."}</p><div class="row wrap">${clockControl}${t.submitted ? "" : button("toggle", "check", t.done ? "Reopen" : "Mark complete", "primary", t.id)}</div>`,
+      `<p>${esc(t.course)} · ${esc(t.source)}</p><p>${t.due ? local(t.due).replace("T", " ") + " · " + s.zone : "No deadline"}</p>${t.url ? link(t.url, "Open assignment") : ""}<p>${t.submissionStatus ? "Quercus / Canvas · " + esc(t.submissionStatus) + "<br>" : ""}${t.submitted ? "Completion synced from Canvas." : "Checking this task only updates Northweek."}</p><div class="row wrap">${clockControl}${t.submitted ? "" : button("toggle", "check", t.done ? "Reopen" : "Mark complete", "primary", t.id)}</div>
+ ${!t.done ? `<form id="localEffort" data-id="${esc(t.id)}"><h3>Plan your study time</h3>${effortFields(t)}<p>Saved on this computer. Your school assignment stays unchanged.</p><button class="outline">Save estimate &amp; priority</button></form>` : ""}`,
     );
     return;
   }
@@ -962,6 +966,92 @@ function taskForm(t, day = selected, time = "09:00") {
 }
 const downloadURL =
   "https://github.com/Daniel-Chen-The-Creator/Northweek/archive/refs/heads/main.zip";
+function schoolStatus() {
+  const d = s.developer;
+  const rows = Object.values(s.tasks).filter((t) => t.source === "Canvas");
+  const status =
+    d?.status ||
+    (s.canvas
+      ? "Connected via OAuth"
+      : s.feed
+        ? "Calendar feed active"
+        : "Not connected");
+  const expiry = d?.expires ? local(d.expires).replace("T", " ") : "";
+  const action = d?.enabled && (!s.canvas || d.status);
+  const hint =
+    d?.status === "Paused"
+      ? "Developer mode is off. Cached tasks are still available."
+      : d?.status === "Session ended"
+        ? "The temporary session ended. Connect again to resume."
+        : d?.status === "Rejected"
+          ? "Quercus rejected the connection. Check your access and replace the credential."
+          : d?.status === "Expired"
+            ? "The expiry you entered has passed. Replace the credential to resume."
+            : "";
+  return `<section class="schoolPanel">
+ <div class="row wrap between"><b>Quercus / Canvas</b><span class="connectionState ${s.error || hint ? "attention" : ""}">${esc(status)}</span></div>
+ <p>${esc(s.canvasHost)} · Checks every ${s.poll}s while running.</p>
+ ${s.canvas ? `<div class="syncCounts"><span><b>${s.syncedCourses}</b> Courses</span><span><b>${rows.length}</b> Assignments</span><span><b>${rows.filter((t) => !t.done).length}</b> Open</span></div>` : ""}
+ ${s.lastSync ? `<p>Last successful sync · ${local(s.lastSync).replace("T", " ")}</p>` : ""}
+ ${expiry ? `<p>Access expiry · ${expiry} (${esc(s.zone)})<br>${d.remember ? "Mac Keychain" : "Temporary session"} · Reminders at 72h and 24h.</p>` : ""}
+ ${hint || s.error ? `<p class="syncProblem">${esc(hint || s.error)}</p>` : ""}
+ <div class="row wrap">
+ ${action ? button("testQuercus", "", d.status ? "Replace token" : "Connect test account", "primary") : ""}
+ ${s.canvas || s.feed ? button("sync", "sync", "Sync now", "outline") : ""}
+ ${s.canvas ? button("disconnect", "", "Disconnect", "outline", "canvas") : s.canCanvas ? button("connect", "", "Connect Quercus / Canvas", "primary", "canvas") : ""}
+ </div>
+ ${action ? "<p>Developer testing only · Your own Quercus account.</p>" : !s.canvas && !s.canCanvas ? "<p>Use the private calendar feed below. Full API access needs a school-approved OAuth key.</p>" : ""}
+ </section>`;
+}
+
+function developerForm() {
+  if (!s.developer?.enabled) return;
+  modal(
+    "Quercus · Developer test",
+    `<form id="quercusTest" autocomplete="off">
+ <p>For your own local testing only. The connection checks your account, then reads courses, assignments and submissions from <b>q.utoronto.ca</b>.</p>
+ <label>Personal access token<input name="token" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="2048" required placeholder="Private test credential"></label>
+ <label>Expiration date and time · ${esc(s.zone)}<input name="expires" type="datetime-local" required min="${local(Date.now() / 1000 + 60)}" max="${local(Date.now() / 1000 + 30 * 86400)}"></label>
+ <small>Match the expiry in Quercus, converted to this time zone. The field sets local reminders only.</small>
+ ${s.developer.keychain ? `<label class="rememberDev"><input name="remember" type="checkbox" ${s.developer.remember ? "checked" : ""}>Remember in my Mac Keychain</label>` : ""}
+ <small>Temporary by default. Restarting Northweek ends a temporary connection. Replacing a credential here does not revoke it in Quercus.</small>
+ ${s.feed && !s.canvas ? "<p>After successful verification, API items will replace the calendar feed checklist. Personal tasks stay.</p>" : ""}
+ <div role="status" id="testStatus"></div><div class="row wrap"><button class="primary">${icon("sync")}Test &amp; connect</button>${button("settings", "", "Back", "outline")}</div></form>`,
+  );
+}
+async function testSchool(f, fields) {
+  const info = $("#testStatus");
+  info.textContent = "Checking your account and reading coursework…";
+  f.elements.token.value = "";
+  try {
+    const summary = await api("dev/quercus", {
+      ...fields,
+      remember: fields.remember === "on",
+    });
+    await refresh();
+    if (dialog.open && f.isConnected) settings();
+    toast(
+      `Connected · ${summary.courses} courses · ${summary.assignments} assignments`,
+    );
+  } catch (err) {
+    info.textContent = err.message;
+    if (!f.isConnected) toast(err.message);
+  } finally {
+    delete fields.token;
+  }
+}
+function schoolWarning() {
+  const d = s.developer;
+  if (!d?.status) return "";
+  const remaining = d.expires - Date.now() / 1000;
+  if (d.status === "Connected" && remaining > 72 * 3600) return "";
+  const msg =
+    d.status === "Connected"
+      ? `Quercus access expires ${local(d.expires).replace("T", " ")} · ${esc(s.zone)}`
+      : `Quercus sync paused · ${esc(d.status)}. Saved tasks kept.`;
+  return `<div class="error row wrap between"><span>${msg}</span>${button("settings", "settings", "Review connection", "outline")}</div>`;
+}
+
 function settings() {
   const zones = [
     "St_Johns",
@@ -993,7 +1083,7 @@ function settings() {
   modal(
     "Settings",
     `<div class="settings"><label>Campus time zone<select id="zone">${zones.map((z) => `<option ${z === s.zone ? "selected" : ""}>${z}</option>`).join("")}</select></label>
- ${integration("Quercus / Canvas", "canvas", esc(s.canvasHost) + " · " + (s.canvas ? "Connected via OAuth" : s.feed ? "Calendar feed active" : "Connect your school account or add a private calendar feed below.") + `<br>Checks every ${s.poll}s while running. ${s.lastSync ? "Last sync " + local(s.lastSync).replace("T", " ") : ""}`)}
+ ${schoolStatus()}
  ${!s.canvas ? `<section><b>Private calendar feed</b><p>In Quercus, open Calendar → Calendar Feed. Paste your private .ics link below. Dated items only. Keep this link secret.</p>${s.customFeed ? button("removeFeed", "", "Remove feed", "outline") : `<form id="feedForm"><input type="password" name="url" required maxlength="4096" aria-label="Calendar link" autocomplete="off" placeholder="${esc(s.canvasHost)}/…ics"><button class="outline">Connect calendar feed</button></form>`}</section>` : ""}
  ${integration("Gmail", "gmail", s.gmail ? "Sending alerts to " + esc(s.gmail) : "Email new items, deadline changes and 72-hour reminders to yourself. Enable the Gmail API in your Google project for sending. No inbox access.")}
  <section><b>Desktop alerts</b><p>With this page open, show alerts on this device.</p>${button("desktop", "", "Notification" in window && Notification.permission === "granted" && localStorage.desktop ? "Turn off" : "Enable alerts", "outline")}</section>
@@ -1157,7 +1247,7 @@ const $$ = (q) => Array.from(document.querySelectorAll(q));
 function alerts() {
   modal(
     "Notifications",
-    `<div class="row between">${button("settings", "settings", "Settings", "text")}${button("read", "check", "Mark all read", "text")}</div>${s.alerts.map((a) => `<div class="notice"><b class="${a.read ? "" : "violet"}">${esc(a.kind)}</b><p>${esc(a.course)} · ${esc(a.title)}</p><small>${local(a.at).replace("T", " ")}${a.due ? " · Due " + local(a.due).replace("T", " ") : ""}</small></div>`).join("") || "<p>New items, date changes and 72-hour reminders appear here.</p>"}`,
+    `<div class="row between">${button("settings", "settings", "Settings", "text")}${button("read", "check", "Mark all read", "text")}</div>${s.alerts.map((a) => `<div class="notice"><b class="${a.read ? "" : "violet"}">${esc(a.kind)}</b><p>${esc(a.course)} · ${esc(a.title)}</p><small>${local(a.at).replace("T", " ")}${a.due ? (a.task === "quercus-access" ? " · Expires " : " · Due ") + local(a.due).replace("T", " ") : ""}</small></div>`).join("") || "<p>New items, date changes and 72-hour reminders appear here.</p>"}`,
   );
 }
 function study() {
@@ -1248,6 +1338,7 @@ async function act(b) {
   }
   if (a === "close") return dialog.close();
   if (a === "settings") return settings();
+  if (a === "testQuercus") return developerForm();
   if (a === "alerts") return alerts();
   if (a === "read") {
     await api("read", {});
@@ -1412,7 +1503,8 @@ async function act(b) {
     b.classList.add("spin");
     await api("sync", {});
     await refresh();
-    toast(s.error || "Sync checked");
+    if (b.closest(".schoolPanel") && dialog.open) settings();
+    toast(s.error || (s.syncing ? "Sync in progress" : "Sync checked"));
     return;
   }
   if (a === "desktop") {
@@ -1547,6 +1639,19 @@ document.addEventListener("submit", async (e) => {
   const b = e.submitter;
   if (b) b.disabled = true;
   try {
+    if (f.id === "localEffort") {
+      await api(
+        "effort/" + encodeURIComponent(f.dataset.id),
+        readEffort(fields),
+      );
+      dialog.close();
+      await refresh();
+      return toast("Saved locally. Generate a plan to use your changes.");
+    }
+    if (f.id === "quercusTest") {
+      await testSchool(f, fields);
+      return;
+    }
     if (f.id === "datesForm") {
       await api("term-dates", {
         ...fields,
@@ -1668,7 +1773,10 @@ document.addEventListener("submit", async (e) => {
     if (b) b.disabled = false;
   }
 });
-dialog.addEventListener("close", () => document.body.append($("#toast")));
+dialog.addEventListener("close", () => {
+  if ($("#quercusTest")) $("#quercusTest").reset();
+  document.body.append($("#toast"));
+});
 setInterval(tick, 250);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh(false).catch(() => {});
