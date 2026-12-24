@@ -69,7 +69,7 @@ function toast(msg) {
   toastId = setTimeout(() => $("#toast").classList.remove("show"), 4800);
 }
 async function api(path, body, raw = false) {
-  const opts = { headers: { "X-Northweek": "1" } };
+  const opts = { headers: { "X-Nortivation": "1" } };
   if (body !== undefined) {
     opts.method = "POST";
     opts.body = body instanceof Blob ? body : JSON.stringify(body);
@@ -137,7 +137,7 @@ function notify() {
     try {
       new Notification(
         items.length > 1 ? items.length + " study alerts" : a.kind,
-        { body: a.course + " · " + a.title, tag: "northweek" },
+        { body: a.course + " · " + a.title, tag: "nortivation" },
       );
       localStorage.desktop = String(a.at);
     } catch {}
@@ -1116,7 +1116,7 @@ function taskForm(t, day = selected, time = "09:00") {
   if (t && t.source !== "local") {
     modal(
       t.title,
-      `<p>${esc(t.course)} · ${esc(t.source)}</p><p>${t.due ? local(t.due).replace("T", " ") + " · " + s.zone : "No deadline"}</p>${t.url ? link(t.url, "Open assignment") : ""}<p>${t.submissionStatus ? "Quercus / Canvas · " + esc(t.submissionStatus) + "<br>" : ""}${t.submitted ? "Completion synced from Canvas." : "Checking this task only updates Northweek."}</p><div class="row wrap">${clockControl}${t.submitted ? "" : button("toggle", "check", t.done ? "Reopen" : "Mark complete", "primary", t.id)}</div>
+      `<p>${esc(t.course)} · ${esc(t.source)}</p><p>${t.due ? local(t.due).replace("T", " ") + " · " + s.zone : "No deadline"}</p>${t.url ? link(t.url, "Open assignment") : ""}<p>${t.submissionStatus ? "Quercus / Canvas · " + esc(t.submissionStatus) + "<br>" : ""}${t.submitted ? "Completion synced from Canvas." : "Checking this task only updates Nortivation."}</p><div class="row wrap">${clockControl}${t.submitted ? "" : button("toggle", "check", t.done ? "Reopen" : "Mark complete", "primary", t.id)}</div>
  ${!t.done ? `<form id="localEffort" data-id="${esc(t.id)}"><h3>Plan your study time</h3>${effortFields(t)}<p>Saved on this computer. Your school assignment stays unchanged.</p><button class="outline">Save estimate &amp; priority</button></form>` : ""}`,
     );
     return;
@@ -1142,7 +1142,7 @@ function taskForm(t, day = selected, time = "09:00") {
   );
 }
 const downloadURL =
-  "https://github.com/Daniel-Chen-The-Creator/Northweek/archive/refs/heads/main.zip";
+  "https://github.com/Daniel-Chen-The-Creator/Nortivation/archive/refs/heads/main.zip";
 function schoolStatus() {
   const d = s.developer;
   const rows = Object.values(s.tasks).filter((t) => t.source === "Canvas");
@@ -1191,7 +1191,7 @@ function developerForm() {
  <label>Expiration date and time · ${esc(s.zone)}<input name="expires" type="datetime-local" required min="${local(Date.now() / 1000 + 60)}" max="${local(Date.now() / 1000 + 30 * 86400)}"></label>
  <small>Match the expiry in Quercus, converted to this time zone. The field sets local reminders only.</small>
  ${s.developer.keychain ? `<label class="rememberDev"><input name="remember" type="checkbox" ${s.developer.remember ? "checked" : ""}>Remember in my Mac Keychain</label>` : ""}
- <small>Temporary by default. Restarting Northweek ends a temporary connection. Replacing a credential here does not revoke it in Quercus.</small>
+ <small>Temporary by default. Restarting Nortivation ends a temporary connection. Replacing a credential here does not revoke it in Quercus.</small>
  ${s.feed && !s.canvas ? "<p>After successful verification, API items will replace the calendar feed checklist. Personal tasks stay.</p>" : ""}
  <div role="status" id="testStatus"></div><div class="row wrap"><button class="primary">${icon("sync")}Test &amp; connect</button>${button("settings", "", "Back", "outline")}</div></form>`,
   );
@@ -1262,7 +1262,7 @@ function settings() {
  ${schoolStatus()}
  ${!s.canvas ? `<section><b>Private calendar feed</b><p>In Quercus, open Calendar → Calendar Feed. Paste your private .ics link below. Dated items only. Keep this link secret.</p>${s.customFeed ? button("removeFeed", "", "Remove feed", "outline") : `<form id="feedForm"><input type="password" name="url" required maxlength="4096" aria-label="Calendar link" autocomplete="off" placeholder="${esc(s.canvasHost)}/…ics"><button class="outline">Connect calendar feed</button></form>`}</section>` : ""}
  <section><b>ChatGPT via Codex</b><p>${s.codex ? "CLI found. Use codex login in your terminal to sign in with ChatGPT." : "Install @openai/codex and run codex login, or copy the prompt from AI planner."}</p></section>
- <section><b>Share Northweek</b><p>Send a friend the public app. Their download starts with an empty planner. Your data stays on this computer.</p><div class="row wrap">${button("share", "", "Copy download link", "outline")}${link(downloadURL, "Download ZIP")}</div></section>
+ <section><b>Share Nortivation</b><p>Send a friend the public app. Their download starts with an empty planner. Your data stays on this computer.</p><div class="row wrap">${button("share", "", "Copy download link", "outline")}${link(downloadURL, "Download ZIP")}</div></section>
  <section><b>Timetable & data</b><p>Local storage · one active term. Save a calendar snapshot before replacing your timetable.</p><div class="row wrap">${button("edit", "edit", "Edit classes", "outline")}${button("import", "upload", "Import", "outline")}${button("ics", "download", "Export .ics", "outline")}</div></section></div>`,
   );
 }
@@ -1344,7 +1344,7 @@ function reminderSettings() {
         ? `<strong>Email via ${s.appleMail ? "Apple Mail" : "Gmail"}</strong>
         <p>${esc(email)}</p>
         <div class="row wrap">${button("mailTest", "", "Send test email", "outline")}${button("disconnect", "", "Disconnect", "text", s.appleMail ? "apple" : "gmail")}</div>
-        <small role="status" id="mailStatus">${esc(s.mailError || "Keep Northweek running. You can close this tab.")}</small>`
+        <small role="status" id="mailStatus">${esc(s.mailError || "Keep Nortivation running. You can close this tab.")}</small>`
         : `<strong>Email reminders</strong>
        <p>${mac ? "Use an account already in Mail, including Gmail. Allow your Mac to control Mail when asked." : s.canGmail ? "Allow Google to send reminders to your own address. No inbox access." : "Send reminders to your own Gmail address."}</p>
        <div class="row wrap">
@@ -1360,7 +1360,7 @@ function reminderSettings() {
 async function appleList() {
   modal(
     "Email with Apple Mail",
-    `<div id="mailChooser" role="status"><p>Looking for your accounts…</p><p>Allow macOS to control Mail if asked. Northweek checks account addresses without reading your inbox.</p></div>`,
+    `<div id="mailChooser" role="status"><p>Looking for your accounts…</p><p>Allow macOS to control Mail if asked. Nortivation checks account addresses without reading your inbox.</p></div>`,
   );
   const chooser = $("#mailChooser");
   let addresses = [],
@@ -1380,7 +1380,7 @@ async function appleList() {
       ${addresses.length > 1 ? '<option value="">Choose your account</option>' : ""}
       ${addresses.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join("")}
     </select></label>
-    <p>Mail will send course names, task titles and due dates to this same address. Keep your Mac awake and Northweek running.</p>
+    <p>Mail will send course names, task titles and due dates to this same address. Keep your Mac awake and Nortivation running.</p>
     <div class="row wrap"><button class="primary">Enable email reminders</button>${button("settings", "", "Back", "outline")}</div>
   </form>`;
 }
@@ -1416,7 +1416,7 @@ function setupGoogle(purpose) {
   modal(
     mail ? "Connect Gmail" : "Google sign-in",
     `<div class="googleImport">
-    <p>${mail ? "Allow Gmail to send you reminders. Northweek won’t read your inbox." : "Use Google to verify your email. This won’t turn on email reminders."}</p>
+    <p>${mail ? "Allow Gmail to send you reminders. Nortivation won’t read your inbox." : "Use Google to verify your email. This won’t turn on email reminders."}</p>
     <label class="drop" for="googleFile">${icon("upload")}<strong>Choose Google file</strong>
       <span>Drop your Google client JSON here to continue</span>
       <input id="googleFile" type="file" data-purpose="${mail ? "gmail" : "google"}" accept=".json,application/json">
@@ -1426,7 +1426,7 @@ function setupGoogle(purpose) {
     <details><summary>Where do I get the file?</summary>
     <ol>
       <li>Open ${link("https://console.cloud.google.com/auth/clients", "Google Cloud")}. Select your project. If prompted, complete the setup and add your email as a test user.</li>
-      <li>Choose <b>Create client → Desktop app</b>. Name it Northweek and download the JSON file. No redirect addresses to type.</li>
+      <li>Choose <b>Create client → Desktop app</b>. Name it Nortivation and download the JSON file. No redirect addresses to type.</li>
       ${mail ? `<li>${link("https://console.cloud.google.com/apis/library/gmail.googleapis.com", "Enable Gmail API")} in the same project.</li>` : ""}
     </ol></details>
     <div class="row wrap">${button(mail ? "settings" : "account", "left", "Back", "text")}${mail && s.canApple ? button("appleList", "", "Use Apple Mail instead", "text") : mail ? button("settings", "", "Use desktop alerts", "text") : ""}</div></div>`,
@@ -1650,7 +1650,7 @@ async function act(b) {
       toast("Download link copied. Paste it to share the app.");
     } catch {
       modal(
-        "Share Northweek",
+        "Share Nortivation",
         `<p>Copy this public download link.</p><input aria-label="Download link" readonly value="${downloadURL}">`,
       );
     }
@@ -1898,7 +1898,7 @@ async function act(b) {
   if (a === "ics") {
     const url = URL.createObjectURL(await api("export", undefined, true));
     const l = document.createElement("a");
-    l.download = "northweek.ics";
+    l.download = "nortivation.ics";
     l.href = url;
     l.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
@@ -2168,7 +2168,7 @@ refresh()
       history.replaceState(null, "", "/");
     }
   })
-  .catch(() => toast("Start your local Northweek server and reload."));
+  .catch(() => toast("Start your local Nortivation server and reload."));
 setInterval(
   () =>
     refresh(false).catch(() =>
