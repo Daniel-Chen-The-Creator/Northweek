@@ -541,3 +541,146 @@ class API(unittest.TestCase):
             path, json=dict(body, estimatedHours=None, priority="Normal")
         ).raise_for_status()
         self.assertIsNone(self.snapshot()["tasks"][key]["estimatedHours"])
+
+    def weekly_plan(self, week="2027-02-03", limits=None, stamp=NOW, status=200):
+        with patch.object(server, "now", return_value=stamp):
+            res = self.client.post(
+                "/api/week-plan", json={"week": week, "limits": limits}
+            )
+        self.assertEqual(res.status_code, status, res.text)
+        return res.json()
+
+    def test_week_saved_locally(self):
+        for day in ("2027-02-03", "2027-02-10"):
+            self.client.post(
+                "/api/tasks", json=dict(title=day, week=day)
+            ).raise_for_status()
+        with patch.object(planner, "study", side_effect=AssertionError("offline only")):
+            first = self.weekly_plan()
+            self.assertEqual(len(first["slots"]), 1)
+            self.assertEqual(first["slots"][0]["day"], "2027-02-01")
+            self.assertEqual(self.weekly_plan()["slots"], first["slots"])
+            second = self.weekly_plan("2027-02-08")
+        self.assertNotEqual(first["slots"][0]["task"], second["slots"][0]["task"])
+        self.weekly_plan(stamp=NOW + 86400 * 60, status=409)
+        self.assertEqual(
+            self.snapshot()["weekPlans"], {"2027-02-01": first, "2027-02-08": second}
+        )
+        self.assertTrue(
+            all(t["block"] is None for t in self.snapshot()["tasks"].values())
+        )
+
+    def test_week_fits_classes_fixed_work_breaks_and_deadline(self):
+        day = "2027-02-01"
+        meeting = dict(code="Lab", day=0, start="08:00", end="09:00")
+        self.client.post(
+            "/api/term",
+            json=dict(name="Test", start=day, end="2027-04-01", meetings=[meeting]),
+        ).raise_for_status()
+        block = dict(day=day, start="09:00", end="09:30")
+        self.client.post(
+            "/api/tasks", json=dict(title="Reserved", block=block)
+        ).raise_for_status()
+        self.client.post(
+            "/api/tasks", json=dict(title="Write", estimatedHours=3, due=day + "T11:30")
+        ).raise_for_status()
+        response = self.weekly_plan(
+            limits={"start": "08:00", "end": "19:00", "daily": [200] * 7}
+        )
+        self.assertEqual(
+            [(x["day"], x["start"], x["end"]) for x in response["slots"]],
+            [(day, "09:45", "10:45"), (day, "11:00", "11:30")],
+        )
+        self.assertEqual(response["missing"][0]["minutes"], 90)
+
+    def test_week_priority_and_study_time(self):
+        for name in ["Low", "High"]:
+            self.client.post(
+                "/api/tasks", json=dict(title=name, week="2027-02-01", priority=name)
+            ).raise_for_status()
+        with store.db() as s:
+            key = next(k for k, t in s["tasks"].items() if t["priority"] == "High")
+            s["focus"]["history"].append({"task": key, "duration": 900000})
+        result = self.weekly_plan(
+            limits={"start": "10:00", "end": "15:00", "daily": [0, 45, 0, 0, 0, 0, 0]}
+        )
+        self.assertEqual(
+            result["slots"],
+            [dict(day="2027-02-02", task=key, start="10:00", end="10:45")],
+        )
+        self.assertEqual(result["missing"][0]["minutes"], 60)
+        self.assertEqual(self.snapshot()["weekLimits"], result["limits"])
+
+    def test_elapsed_blocks_are_kept_and_overdue_work_not_scheduled(self):
+        self.client.post(
+            "/api/tasks", json={"title": "Draft", "due": "2027-02-01T09:30"}
+        ).raise_for_status()
+        old = self.weekly_plan()
+        self.assertEqual(len(old["slots"]), 1)
+        after = datetime.fromisoformat("2027-02-01T10:00-05:00").timestamp()
+        self.client.post(
+            "/api/tasks", json={"title": "Read", "week": "2027-02-01"}
+        ).raise_for_status()
+        self.assertEqual(self.weekly_plan(stamp=after)["slots"][0], old["slots"][0])
+        self.weekly_plan(stamp=after, status=200)
+        self.assertEqual(
+            self.snapshot()["weekPlans"]["2027-02-01"]["missing"][0]["minutes"], 60
+        )
+
+    def test_week_validation_and_zone(self):
+        for daily in [[120] * 6, [90] * 6 + [-1], [800] * 7]:
+            self.weekly_plan(
+                limits={"start": "08:00", "end": "22:00", "daily": daily}, status=422
+            )
+        self.weekly_plan(
+            limits={"start": "19:00", "end": "09:00", "daily": [100] * 7}, status=422
+        )
+        self.assertFalse(self.snapshot()["weekPlans"])
+        self.client.post(
+            "/api/tasks", json=dict(title="Sunday", due="2027-02-08T02:00Z")
+        ).raise_for_status()
+        self.assertEqual(len(self.weekly_plan()["slots"]), 1)
+        self.assertFalse(self.weekly_plan("2027-02-08")["slots"])
+
+    def test_semester_history_and_manual_week_numbers(self):
+        a = dict(name="Fall", start="2026-09-08", end="2026-12-24")
+        b = dict(name="Winter", start="2027-01-07", end="2027-04-30")
+        self.client.post("/api/term-dates", json=a).raise_for_status()
+        self.assertEqual(self.client.post("/api/term-dates", json=a).status_code, 409)
+        for t in (a, b):
+            self.client.post("/api/term", json=dict(t, meetings=[])).raise_for_status()
+        self.assertEqual(self.snapshot()["termDates"], [a])
+        self.assertEqual(self.snapshot()["term"]["start"], b["start"])
+        self.assertEqual(
+            self.client.post(
+                "/api/term-dates", json=dict(b, previous=a["start"])
+            ).status_code,
+            409,
+        )
+        self.assertEqual(self.snapshot()["termDates"], [a])
+
+    def test_clear_only_upcoming_slots_in_selected_week(self):
+        day = "2027-02-01"
+        self.client.post(
+            "/api/tasks", json=dict(title="Read", week=day, estimatedHours=2)
+        ).raise_for_status()
+        first = self.weekly_plan()
+        second = self.weekly_plan("2027-02-08")
+        after = datetime.fromisoformat("2027-02-01T10:00-05:00").timestamp()
+        with patch.object(server, "now", return_value=after):
+            self.client.post(
+                "/api/week-plan", json=dict(week=day, clear=True)
+            ).raise_for_status()
+        state = self.snapshot()
+        self.assertEqual(state["weekPlans"][day]["slots"], first["slots"][:1])
+        self.assertEqual(state["weekPlans"]["2027-02-08"], second)
+        self.assertEqual(len(state["tasks"]), 1)
+
+    def test_no_study_in_the_spring_clock_gap(self):
+        self.client.post(
+            "/api/tasks", json=dict(title="Read", week="2027-03-14")
+        ).raise_for_status()
+        result = self.weekly_plan(
+            "2027-03-14", limits=dict(start="02:00", end="04:00", daily=[0] * 6 + [120])
+        )
+        self.assertEqual(result["slots"][0]["start"], "03:00")
