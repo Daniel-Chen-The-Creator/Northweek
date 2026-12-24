@@ -195,6 +195,7 @@ async def local_only(request: Request, call_next):
 @app.get("/api/state")
 def state():
     with db() as s:
+        zone = ZoneInfo(s["zone"])
         public = {
             k: s[k]
             for k in (
@@ -211,6 +212,7 @@ def state():
         }
         return dict(
             **public,
+            taskWeeks={k: planner.task_weeks(t, zone) for k, t in s["tasks"].items()},
             courses=course_options(s),
             weekPlans=s.get("weekPlans", {}),
             weekLimits=s.get("weekLimits", DEFAULT_LIMITS),
@@ -310,6 +312,7 @@ def change(data: Zone):
 class FocusChange(Model):
     version: int
     task: str = ""
+    week: date | None = None
     record: str = ""
     duration: int = Field(default=0, ge=0, le=3600000000)
 
@@ -332,6 +335,15 @@ def focus_change(
             task = s["tasks"].get(change.task)
             if change.task and (not task or task["done"]):
                 raise HTTPException(409, "Pick an open task.")
+            if (
+                task
+                and change.week
+                and planner.monday(change.week).isoformat()
+                not in planner.task_weeks(task, ZoneInfo(s["zone"]))
+            ):
+                raise HTTPException(
+                    409, "This task has left the week. Pick another task."
+                )
             clock["active"] = dict(
                 session=secrets.token_hex(12),
                 task=change.task,
@@ -503,6 +515,7 @@ def save(data, id=None):
             week = (data.week - timedelta(days=data.week.weekday())).isoformat()
         s["tasks"][key] = dict(
             week=week,
+            weekPicks=old.get("weekPicks", {}),
             block=data.block.model_dump(mode="json") if data.block else None,
             id=key,
             title=data.title,
@@ -527,6 +540,39 @@ def save(data, id=None):
 @app.post("/api/tasks")
 def create(data: Task):
     return save(data)
+
+
+class WeekChoice(Model):
+    task: str = Field(min_length=1, max_length=128)
+    week: date
+    selected: bool
+
+
+@app.post("/api/week-choice")
+def set_week_choice(data: WeekChoice):
+    """Change only this week's membership, never submission state or reminders."""
+    if not 1970 <= data.week.year <= 2099:
+        raise HTTPException(422, "Choose a week between 1970 and 2099.")
+    week = planner.monday(data.week).isoformat()
+    with db() as s:
+        task = s["tasks"].get(data.task)
+        if not task:
+            raise HTTPException(404, "Task no longer available.")
+        if data.selected and task["done"]:
+            raise HTTPException(409, "Choose an open task.")
+        task.setdefault("weekPicks", {})[week] = data.selected
+        plan = s.get("weekPlans", {}).get(week)
+        if not data.selected and plan:
+            stamp = datetime.fromtimestamp(now(), ZoneInfo(s["zone"])).strftime(
+                "%Y-%m-%dT%H:%M"
+            )
+            plan["slots"] = [
+                b
+                for b in plan["slots"]
+                if b["task"] != data.task or b["day"] + "T" + b["start"] <= stamp
+            ]
+            plan["missing"] = [b for b in plan["missing"] if b["task"] != data.task]
+    return True
 
 
 @app.post("/api/tasks/{id}")
