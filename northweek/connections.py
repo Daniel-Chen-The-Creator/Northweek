@@ -27,6 +27,15 @@ CANVAS = (os.getenv("CANVAS_BASE") or "https://q.utoronto.ca").rstrip("/")
 FEED = os.getenv("CALENDAR_FEED", "").strip().replace("webcal://", "https://", 1)
 POLL = max(60, int(os.getenv("SYNC_SECONDS") or 60))
 SCOPES = "url:GET|/api/v1/courses url:GET|/api/v1/courses/:course_id/assignments"
+UPDATE_SCOPES = " ".join(
+    [
+        "url:GET|/api/v1/announcements",
+        "url:GET|/api/v1/courses/:course_id/modules",
+        "url:GET|/api/v1/courses/:course_id/modules/:module_id/items",
+        "url:GET|/api/v1/courses/:course_id/pages",
+    ]
+)
+COURSE_UPDATES = os.getenv("CANVAS_COURSE_UPDATES") == "1"
 GOOGLE = "https://oauth2.googleapis.com/token"
 
 
@@ -99,7 +108,7 @@ def authorize(provider, state, verifier=None, redirect=None):
         )
     else:
         url = CANVAS + "/login/oauth2/auth"
-        params.update(scope=SCOPES)
+        params.update(scope=SCOPES + (" " + UPDATE_SCOPES if COURSE_UPDATES else ""))
     return url + "?" + urlencode(params)
 
 
@@ -136,6 +145,7 @@ def exchange(provider, **fields):
                 raise ValueError("Email not verified")
             token["email"] = me["email"]
         if provider == "canvas" and "code" in fields:
+            token["courseUpdates"] = COURSE_UPDATES
             token["host"] = CANVAS
             token["user"] = str(obj["user"]["id"])
         return token
@@ -278,7 +288,13 @@ def token(provider):
 
 
 def pages(client, path, key, params):
-    url = CANVAS + "/api/v1/" + path + "?" + urlencode(dict(per_page=100, **params))
+    url = (
+        CANVAS
+        + "/api/v1/"
+        + path
+        + "?"
+        + urlencode(dict(per_page=100, **params), doseq=True)
+    )
     for _ in range(100):
         u = httpx.URL(url)
         if not str(u).startswith(CANVAS + "/api/v1/"):
