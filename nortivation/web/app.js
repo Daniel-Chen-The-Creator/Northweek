@@ -460,22 +460,136 @@ function overview(w) {
   $("#metrics").innerHTML =
     `<div>${icon("calendar")}<span>Class time</span><b>${totalHours(countTime(courses))}</b></div><div>${icon("clock")}<span>Planned tasks</span><b>${totalHours(countTime(planned))}</b></div><div>${icon("timer")}<span>Time studied</span><b id="weekTime">00:00:00</b></div><div>${icon("list")}<span>Open this week</span><b>${todo.length - done}</b></div>`;
 }
+function focusPicker() {
+  if (s.focus.active) return;
+  const scoped = !!s.term?.meetings.length;
+  const inTerm = (t) => {
+    if (!scoped || t.source === "local") return true;
+    if (t.source === "Canvas") {
+      const courseId = /^canvas-(\d+)-/.exec(t.id)?.[1];
+      if (!s.courseUpdates?.courseIds?.includes(Number(courseId))) return false;
+    }
+    const day = dueDay(t);
+    return !day || (day >= s.term.start && day <= s.term.end);
+  };
+  let all = !scoped || !!(chosen && !inTerm(s.tasks[chosen]));
+  modal(
+    "Choose a task",
+    `<div id="focusChooser">
+    <div class="focusQuery">${icon("search")}<input type="search" id="focusQuery" aria-label="Search tasks or courses" placeholder="Search tasks or courses" autocomplete="off" autofocus></div>
+    <div class="row wrap between focusFilters">
+      ${
+        scoped
+          ? `<div class="row switch" role="group" aria-label="Task filter">
+      <button type="button" data-scope="term">This term</button>
+      <button type="button" data-scope="all">All open</button></div>`
+          : ""
+      }
+      <small id="focusCount" role="status"></small>
+    </div>
+    <div id="focusMatches" role="group" aria-label="Study options"></div>
+    <small class="focusHint">${scoped ? "This term includes your own tasks. " : ""}Choose one, then press Start.</small>
+    </div>`,
+  );
+  const picker = $("#focusChooser"),
+    input = $("#focusQuery"),
+    results = $("#focusMatches");
+  const fold = (value) =>
+    value
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]/gu, "");
+  function draw() {
+    const terms = input.value.trim().split(/\s+/).map(fold).filter(Boolean);
+    const matches = (text) => {
+      const key = fold(text);
+      return terms.every((part) => key.includes(part));
+    };
+    const rows = open().filter(
+      (t) => (all || inTerm(t)) && matches(t.title + " " + t.course),
+    );
+    for (const btn of picker.querySelectorAll("[data-scope]")) {
+      const on = (btn.dataset.scope === "all") === all;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", String(on));
+    }
+    $("#focusCount").textContent =
+      rows.length + (rows.length === 1 ? " task" : " tasks");
+    if (matches("General study"))
+      rows.unshift({
+        id: "",
+        title: "General study",
+        course: "Track time without a task",
+      });
+    results.innerHTML =
+      rows
+        .map((t) => {
+          const date = t.due
+            ? " · Due " +
+              pretty(dueDay(t), {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              })
+            : "";
+          return `<button type="button" data-choice="${esc(t.id)}" aria-pressed="${t.id === chosen}">
+        <span><b>${esc(t.title)}</b><small>${esc(t.course)}${date}</small></span>${icon(t.id === chosen ? "check" : "right")}</button>`;
+        })
+        .join("") ||
+      `<p class="noFocusMatch">No matching tasks. ${all ? "Try a different search." : "Try All open."}</p>`;
+    results.scrollTop = 0;
+  }
+  picker.onclick = (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    if (btn.dataset.scope) {
+      all = btn.dataset.scope === "all";
+      draw();
+      input.focus();
+      return;
+    }
+    const id = btn.dataset.choice;
+    if (id == null) return;
+    if (s.focus.active || (id && (!s.tasks[id] || s.tasks[id].done))) {
+      dialog.close();
+      return toast("Task or timer changed. Check your timer and try again.");
+    }
+    chosen = id;
+    dialog.close();
+    focusPanel();
+    $("#focusTask").focus({ preventScroll: true });
+  };
+  input.oninput = draw;
+  picker.onkeydown = (e) => {
+    if (e.isComposing || (e.target !== input && !results.contains(e.target)))
+      return;
+    const buttons = Array.from(results.querySelectorAll("button"));
+    if (e.key === "Enter" && e.target === input) {
+      e.preventDefault();
+      buttons[0]?.click();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const i = buttons.indexOf(e.target);
+      if (i === -1) buttons.at(e.key === "ArrowDown" ? 0 : -1)?.focus();
+      else (buttons[i + (e.key === "ArrowDown" ? 1 : -1)] || input).focus();
+    }
+  };
+  draw();
+  input.focus();
+}
 function focusPanel() {
   const a = s.focus.active,
     running = a?.since != null;
   if (a) chosen = a.task;
   else if (!s.tasks[chosen] || s.tasks[chosen].done) chosen = "";
-  const choices = open()
-    .map(
-      (t) =>
-        `<option value="${esc(t.id)}" ${t.id === chosen ? "selected" : ""}>${esc(t.title)} · ${esc(t.course)}</option>`,
-    )
-    .join("");
+  const task = s.tasks[chosen];
+  const label = task ? `${task.title} · ${task.course}` : "General study";
   $("#timer").className = "card" + (running ? " running" : "");
   $("#timer").innerHTML =
     `<div class="scene"></div><div class="row between"><h2 class="row">${icon("timer")}Focus timer</h2>${button("history", "clock", "History", "historyBtn")}</div>
  <div class="watch"><span id="digits" role="timer">00:00:00</span><span class="status">${running ? "Running · continues when you close the tab" : a ? "Paused" : open().length ? "Choose a task below or start general study" : "Start now or add a task first"}</span></div>
- <div class="focusActions"><select aria-label="Select task to time" id="focusTask" ${a ? "disabled" : ""}><option value="">General study</option>${choices}</select>
+ <div class="focusActions"><button type="button" id="focusTask" data-act="focusPicker" aria-haspopup="dialog" title="${esc(label)}" aria-label="${a ? "Timing" : "Search tasks or courses"} · ${esc(label)}" ${a ? "disabled" : ""}>
+ ${icon(a ? "timer" : "search")}<span>${esc(label)}</span>${a ? "" : icon("right")}</button>
  ${a ? button(running ? "pause" : "resume", running ? "pause" : "play", running ? "Pause" : "Resume", "primary") + button("finish", "check", "Finish", "outline") : button("start", "play", "Start", "primary")}</div>
  <div class="focusFooter"><span id="taskTime"></span><span>Total <b id="totalTime"></b></span></div>`;
   tick();
@@ -855,7 +969,7 @@ function byWeek(w) {
 }
 function updatesStrip(w) {
   const info = s.courseUpdates;
-  if (!info?.on) return "";
+  if (!info?.on || !s.term?.meetings.length) return "";
   const week = byWeek(w),
     count = week.length,
     review = notices().filter((n) => n.review && !n.day).length;
@@ -883,7 +997,7 @@ function markerSettings() {
   if (!info.allowed)
     return "<p>Course markers need the extra Canvas read permissions listed in the setup guide.</p>";
   return `<div class="noticeControls"><div class="row wrap between"><b>Course updates</b>${button("noticePref", "", info.on ? "Turn off markers" : "Enable markers", "text", info.on ? "off" : "on")}</div>
- <p>${info.on ? "Announcements, modules and pages add notes to your calendar. Check the original before skipping a class." : "Course notes are off. Assignments still sync."}</p>
+ <p>${!info.on ? "Course notes are off. Assignments still sync." : !s.term?.meetings.length ? "Save a timetable to match course updates. Assignments still sync." : `${info.courseIds.length} of ${s.syncedCourses} courses match your timetable. Check the original before skipping a class.`}</p>
  ${
    info.on
      ? `<small>${info.scanning ? "Checking course material…" : info.limited ? "Canvas requested a pause. Showing saved notes." : info.checked ? "Last result · " + local(info.checked).replace("T", " ") : "Waiting for the next sync"}</small>
@@ -1696,6 +1810,7 @@ async function act(b) {
     const [day, time] = id.split("T");
     return taskForm(null, day, time);
   }
+  if (a === "focusPicker") return focusPicker();
   if (a === "history") return studyHistory();
   if (a === "editTime") return editTime(id);
   if (a === "deleteTime") {
@@ -1960,10 +2075,6 @@ document.addEventListener("change", async (e) => {
     if (el.name === "repeat") {
       el.classList.remove("choose");
       if (!$(".choose")) $("#alternating")?.remove();
-    }
-    if (el.id === "focusTask") {
-      chosen = el.value;
-      tick();
     }
     if (el.id === "book")
       $("#schedule").disabled = $("#schedule").hidden = !el.checked;
