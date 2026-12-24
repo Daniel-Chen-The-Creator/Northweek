@@ -154,8 +154,12 @@ def exchange(provider, **fields):
 # Only the project author's single-user development process can exercise a
 # manually issued credential. Distributed clients use Canvas OAuth or iCal.
 QUERCUS = "https://q.utoronto.ca"
-DEV = os.getenv("NORTHWEEK_QUERCUS_DEV") == "1" and CANVAS == QUERCUS
-KEYCHAIN_SERVICE = "Northweek Quercus development"
+DEV = (
+    os.getenv("NORTIVATION_QUERCUS_DEV", os.getenv("NORTHWEEK_QUERCUS_DEV")) == "1"
+    and CANVAS == QUERCUS
+)
+KEYCHAIN_SERVICE = "Nortivation Quercus development"
+LEGACY_SERVICE = "Northweek Quercus development"
 _session = {}
 
 
@@ -189,12 +193,18 @@ def dev_status(auth, stamp):
     return "Connected"
 
 
+def keychain_service(auth):
+    # Existing slots stay in their original service until replaced or disconnected.
+    return KEYCHAIN_SERVICE if auth.get("vaultVersion") == 2 else LEGACY_SERVICE
+
+
 def hold_dev(auth, value):
     if auth["remember"]:
         vault = mac_vault()
         if vault is None:
             raise RuntimeError("Keychain unavailable")
-        vault.set_password(KEYCHAIN_SERVICE, auth["slot"], value)
+        auth["vaultVersion"] = 2
+        vault.set_password(keychain_service(auth), auth["slot"], value)
     _session[auth["slot"]] = value
 
 
@@ -207,8 +217,9 @@ def forget_dev(auth):
         vault = mac_vault()
         if vault is None:
             raise RuntimeError("Keychain unavailable")
-        if vault.get_password(KEYCHAIN_SERVICE, slot) is not None:
-            vault.delete_password(KEYCHAIN_SERVICE, slot)
+        service = keychain_service(auth)
+        if vault.get_password(service, slot) is not None:
+            vault.delete_password(service, slot)
 
 
 def dev_access(auth):
@@ -218,7 +229,7 @@ def dev_access(auth):
     slot = auth["slot"]
     if slot not in _session:
         try:
-            secret = mac_vault().get_password(KEYCHAIN_SERVICE, slot)
+            secret = mac_vault().get_password(keychain_service(auth), slot)
         except Exception:
             secret = None
         if not secret:
@@ -480,14 +491,14 @@ def mail_accounts():
 
 def mail(rows, zone, apple=None):
     subject = (
-        f"Northweek · {len(rows)} study alert(s)"
+        f"Nortivation · {len(rows)} study alert(s)"
         if rows
-        else "Northweek · Test reminder"
+        else "Nortivation · Test reminder"
     )
     body = (
         digest(rows, zone)
         if rows
-        else "Your study reminders will arrive here. Keep Northweek running to receive them."
+        else "Your study reminders will arrive here. Keep Nortivation running to receive them."
     )
     if apple is not None:
         address = apple["email"]
@@ -540,7 +551,7 @@ def begin_login(provider, state, s):
             resource=RESOURCE,
         )
         if not reg:
-            params["agent_name_hint"] = "Northweek"
+            params["agent_name_hint"] = "Nortivation"
     else:
         url = "https://accounts.google.com/o/oauth2/v2/auth"
         params.update(
