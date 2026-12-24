@@ -4,7 +4,7 @@ Start with a local environment and the test command in README. Run `ruff check .
 
 For new campus formats, add an anonymized, synthetic fixture and cover time parsing, weekends, alternating labs and malformed input. Keep the review step. New LMS adapters should fetch read-only data, use school-approved authorization, preserve the last good snapshot on partial failure and avoid logging credentials.
 
-Before submitting, try these workflows with a throwaway `NORTHWEEK_HOME` and no connected accounts.
+Before submitting, try these workflows with a throwaway `NORTIVATION_HOME` and no connected accounts.
 
 1. Check that a new planner has no tasks or classes. Switch between week and agenda. Check Monday through Sunday at desktop and mobile widths.
 2. Import the example CSV, verify the alternate Saturday lab and skip a date. Refresh the page and export a calendar.

@@ -2,6 +2,7 @@
 
 import base64
 import io
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -15,10 +16,10 @@ from fastapi.testclient import TestClient
 from icalendar import Calendar
 from reportlab.pdfgen import canvas
 
-from northweek import app as server
-from northweek import connections as c
-from northweek import planner, store
-from northweek import timetable as tt
+from nortivation import app as server
+from nortivation import connections as c
+from nortivation import planner, store
+from nortivation import timetable as tt
 
 NOW = 1800000000
 WINDOW = 72 * 3600
@@ -34,6 +35,80 @@ def task(id, due=None, submitted=False):
         submitted=submitted,
         due=due,
     )
+
+
+class NortivationUpgrade(unittest.TestCase):
+    def test_home_priority_and_existing_tasks(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            home = Path(tmp)
+            self.enterContext(patch.object(Path, "home", return_value=home))
+            current = home / ".nortivation"
+            previous = home / ".northweek"
+            self.assertEqual(store.data_home(), current)
+            previous.mkdir()
+            with patch.object(store, "HOME", previous), store.db() as s:
+                s["tasks"]["old"] = task("old")
+                s["focus"]["history"].append({"seconds": 122})
+                s["alerts"].append(dict(task="quercus-access", course="Northweek"))
+            self.assertEqual(store.data_home(), previous)
+            with patch.object(store, "HOME", store.data_home()), store.db() as s:
+                self.assertEqual(s["tasks"]["old"], task("old"))
+                self.assertEqual(s["focus"]["history"], [{"seconds": 122}])
+                self.assertEqual(s["alerts"][0]["course"], "Nortivation")
+            current.mkdir()
+            self.assertEqual(store.data_home(), previous)
+            (current / "planner.sqlite3").touch()
+            self.assertEqual(store.data_home(), current)
+            os.environ["NORTHWEEK_HOME"] = str(home / "custom")
+            self.assertEqual(store.data_home(), home / "custom")
+            os.environ["NORTIVATION_HOME"] = str(home / "new")
+            self.assertEqual(store.data_home(), home / "new")
+
+    def test_keychain_upgrade(self):
+        old = dict(
+            developer=True, remember=True, slot="old", host=c.QUERCUS, expires=NOW + 60
+        )
+        new = dict(old, slot="new")
+        vault = MagicMock()
+        vault.get_password.return_value = "synthetic"
+        with (
+            patch.object(c, "mac_vault", return_value=vault),
+            patch.object(c, "_session", {}),
+            patch.object(c, "DEV", True),
+            patch.object(c.time, "time", return_value=NOW),
+        ):
+            self.assertEqual(c.dev_access(old), "synthetic")
+            vault.get_password.assert_called_once_with(
+                "Northweek Quercus development", "old"
+            )
+            c.hold_dev(new, "new-synthetic")
+            vault.set_password.assert_called_once_with(
+                "Nortivation Quercus development", "new", "new-synthetic"
+            )
+            c.forget_dev(old)
+            vault.delete_password.assert_called_once_with(c.LEGACY_SERVICE, "old")
+            c.forget_dev(new)
+            vault.delete_password.assert_called_with(c.KEYCHAIN_SERVICE, "new")
+
+    def test_name_in_web_mail_and_exports(self):
+        web = store.ROOT / "nortivation" / "web"
+        for path in ("index.html", "app.js"):
+            contents = (web / path).read_text(encoding="utf-8")
+            self.assertIn("Nortivation", contents)
+            self.assertNotIn("northweek", contents.lower())
+        self.assertIn(
+            "Nortivation/archive/refs/heads/main.zip",
+            (web / "app.js").read_text(encoding="utf-8"),
+        )
+        self.assertIn(b"-//Nortivation//", tt.export(store.fresh()))
+        with patch.object(c, "run_mail_script", return_value="queued") as sender:
+            c.mail([], "America/Toronto", apple={"email": "local@example.org"})
+            self.assertEqual(
+                sender.call_args.args[0]["subject"], "Nortivation · Test reminder"
+            )
 
 
 class Data(unittest.TestCase):
@@ -210,7 +285,7 @@ class API(unittest.TestCase):
         self.enterContext(patch.object(store, "HOME", Path(tmp.name)))
         self.enterContext(patch.object(c, "FEED", ""))
         self.client = TestClient(
-            server.app, base_url=c.ORIGIN, headers={"X-Northweek": "1"}
+            server.app, base_url=c.ORIGIN, headers={"X-Nortivation": "1"}
         )
 
     def test_task_roundtrip(self):
@@ -464,7 +539,7 @@ class API(unittest.TestCase):
         for headers in [
             {"host": "example.org"},
             {"origin": "https://external.example"},
-            {"X-Northweek": "0"},
+            {"X-Nortivation": "0"},
         ]:
             self.assertEqual(
                 self.client.get("/api/state", headers=headers).status_code, 403
@@ -898,7 +973,7 @@ class QuercusDeveloper(unittest.TestCase):
         self.client = TestClient(
             server.app,
             base_url=c.ORIGIN,
-            headers={"X-Northweek": "1", "Origin": c.ORIGIN},
+            headers={"X-Nortivation": "1", "Origin": c.ORIGIN},
         )
         self.fake = "local-fixture-only"
         self.calls = []
@@ -1153,7 +1228,7 @@ class CourseNotices(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.enterContext(patch.object(store, "HOME", Path(temp.name)))
         self.client = TestClient(
-            server.app, base_url=c.ORIGIN, headers={"X-Northweek": "1"}
+            server.app, base_url=c.ORIGIN, headers={"X-Nortivation": "1"}
         )
         with store.db() as s:
             s["term"] = self.term

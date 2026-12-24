@@ -14,7 +14,24 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env", interpolate=False)
-HOME = Path(os.getenv("NORTHWEEK_HOME") or Path.home() / ".northweek").expanduser()
+
+
+def data_home():
+    """Use an existing planner in place. Never copy a database or overwrite a new one."""
+    custom = os.getenv("NORTIVATION_HOME") or os.getenv("NORTHWEEK_HOME")
+    if custom:
+        return Path(custom).expanduser()
+    current = Path.home() / ".nortivation"
+    legacy = Path.home() / ".northweek"
+    if (
+        not (current / "planner.sqlite3").exists()
+        and (legacy / "planner.sqlite3").is_file()
+    ):
+        return legacy
+    return current
+
+
+HOME = data_home()
 HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
@@ -46,6 +63,12 @@ def db():
         row = con.execute("SELECT data FROM planner WHERE id=1").fetchone()
         s = json.loads(row[0]) if row else fresh()
         old = json.dumps(s)
+        for item in s["alerts"] + s["pending"]:
+            if (
+                item.get("task") == "quercus-access"
+                and item.get("course") == "Northweek"
+            ):
+                item["course"] = "Nortivation"
         s.setdefault("focus", {"active": None, "history": [], "version": 0})
         yield s
         # Also stop a running interval on completion, deletion, or remote removal.
@@ -129,7 +152,7 @@ def access_notice(s, stamp):
         return None
     return dict(
         id="quercus-access",
-        course="Northweek",
+        course="Nortivation",
         title="Review your Quercus connection in Settings",
         due=expires,
     ), kind

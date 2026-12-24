@@ -184,13 +184,13 @@ def occurrences(term):
 
 def export(state):
     cal = Calendar()
-    cal.add("prodid", "-//Northweek//Student planner//EN")
+    cal.add("prodid", "-//Nortivation//Student planner//EN")
     cal.add("version", "2.0")
     zone = ZoneInfo(state["zone"])
 
     def add(uid, title, start, end=None, room=""):
         event = Event()
-        event.add("uid", uid + "@northweek.local")
+        event.add("uid", uid + "@nortivation.local")
         event.add("dtstamp", datetime.now(timezone.utc))
         event.add("summary", title)
         event.add("dtstart", start.astimezone(timezone.utc))

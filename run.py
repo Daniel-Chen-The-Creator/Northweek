@@ -16,7 +16,9 @@ class LocalServer(uvicorn.Server):
         if (
             self.started
             and sys.stdout.isatty()
-            and not os.getenv("NORTHWEEK_NO_BROWSER")
+            and not os.getenv(
+                "NORTIVATION_NO_BROWSER", os.getenv("NORTHWEEK_NO_BROWSER")
+            )
         ):
             threading.Thread(target=webbrowser.open, args=(URL,), daemon=True).start()
 
@@ -24,11 +26,11 @@ class LocalServer(uvicorn.Server):
 if __name__ == "__main__":
     if os.name == "posix":
         os.umask(0o077)
-    print("Northweek → " + URL, flush=True)
+    print("Nortivation → " + URL, flush=True)
     print("Keep this window open for reminders. Press Ctrl+C to stop.", flush=True)
     LocalServer(
         uvicorn.Config(
-            "northweek.app:app",
+            "nortivation.app:app",
             host="127.0.0.1",
             port=8765,
             access_log=False,
