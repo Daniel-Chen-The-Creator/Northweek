@@ -16,8 +16,8 @@ if [ ! -x .venv/bin/python ]; then
   fi
   "$py" -m venv .venv
 fi
-if ! cmp -s requirements.txt .venv/.northweek-requirements; then
+if ! cmp -s requirements.txt .venv/.nortivation-requirements; then
   .venv/bin/python -m pip install -r requirements.txt
-  cp requirements.txt .venv/.northweek-requirements
+  cp requirements.txt .venv/.nortivation-requirements
 fi
 exec .venv/bin/python run.py
