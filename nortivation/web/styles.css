@@ -1246,11 +1246,6 @@ h2.row svg {
 #timer .focusActions {
   color: #172e49;
 }
-#focusTask:disabled {
-  background: #f7fafc;
-  opacity: 1;
-  -webkit-text-fill-color: #284461;
-}
 #timer :focus-visible {
   outline: 3px solid #a1ffe3;
   outline-offset: 2px;
@@ -1265,28 +1260,62 @@ h2.row svg {
 .focusActions > * {
   min-width: 0;
 }
+
+.chooseFocus,
+.currentFocus {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  background: white;
+  border-radius: 9px;
+  border: 1px solid #dce0ec;
+}
+.focusSearch {
+  flex: 0 0 44px;
+  height: 100%;
+  border-radius: 8px 0 0 8px;
+  color: var(--purple);
+  position: relative;
+}
+.focusSearch:after {
+  content: "";
+  position: absolute;
+  right: 0;
+  height: 21px;
+  border-right: 1px solid #dce0ec;
+}
+.focusSearch:hover {
+  background: #edf3ff;
+}
 #focusTask {
   flex: 1;
-  padding: 0 12px;
-  background: white;
-  border: 1px solid #dce0ec;
-  justify-content: flex-start;
-  font-weight: 500;
+  width: 0;
+  height: 100%;
+  padding: 0 9px;
+  border: none;
   font-size: 14px;
-}
-#focusTask span {
-  flex: 1;
-  text-align: left;
-  overflow: hidden;
+  font-weight: 520;
+  cursor: pointer;
   text-overflow: ellipsis;
 }
-#focusTask svg,
+#timer .chooseFocus :focus-visible {
+  outline-offset: -3px;
+  outline-color: var(--purple);
+}
+.currentFocus {
+  padding: 0 12px;
+  gap: 9px;
+  font-weight: 550;
+  background: #f7fafc;
+}
+.currentFocus svg,
 .focusQuery svg {
   color: #476184;
 }
-#focusTask svg:last-child {
-  transform: rotate(90deg);
-  width: 16px;
+.currentFocus span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .focusQuery {
   position: relative;
@@ -1305,14 +1334,8 @@ h2.row svg {
 .focusFilters {
   margin: 14px 0 8px;
 }
-.focusFilters .switch {
-  background: #eef2fb;
-}
-.focusFilters .on {
-  color: var(--purple);
-}
 #focusMatches {
-  height: min(328px, 42dvh);
+  max-height: min(328px, 42dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 5px;
@@ -1347,11 +1370,6 @@ h2.row svg {
 .noFocusMatch {
   text-align: center;
   margin: 28px 0;
-}
-.focusHint {
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
-  line-height: 1.5;
 }
 .focusActions .primary {
   min-width: 25%;
@@ -1566,7 +1584,7 @@ dialog pre {
   .focusActions {
     flex-wrap: wrap;
   }
-  #focusTask:disabled {
+  .currentFocus {
     flex-basis: 100%;
   }
   .layout:not(.dashboard) #timer {
@@ -2091,8 +2109,226 @@ dialog pre {
   order: -1;
   padding: 18px 21px;
 }
+.layout:not(.dashboard) #weekShelf,
 .layout:not(.dashboard) #weekPlanner {
   display: none;
+}
+
+/* The two lists follow the week selected in Study plan. */
+.dashboard #weekShelf {
+  grid-column: 1/-1;
+  order: -1;
+  min-width: 0;
+}
+#weekShelf > section {
+  padding: 16px 21px 17px;
+}
+#weekShelf > section + section {
+  border-top: 1px solid var(--line);
+}
+.pickHead {
+  margin-bottom: 12px;
+}
+.pickHead h3 {
+  font-size: 16px;
+  font-weight: 720;
+  letter-spacing: -0.38px;
+  gap: 8px;
+}
+.pickHead h3 svg {
+  color: var(--purple);
+}
+.pickHead small {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 670;
+  color: #2552c3;
+  background: #edf3ff;
+  padding: 3px 7px;
+  border-radius: 20px;
+  min-width: 22px;
+  text-align: center;
+}
+#recWeek,
+.pickEmpty {
+  font-size: 13px;
+  color: var(--muted);
+}
+.pickEmpty {
+  display: flex;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  grid-column: 1/-1;
+  line-height: 1.6;
+}
+.pickList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 264px), 1fr));
+  gap: 9px;
+  max-height: 216px;
+  overflow-y: auto;
+  margin: -4px;
+  padding: 4px;
+}
+.pickChip {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  border: 1px solid #dee5f0;
+  border-radius: 10px;
+  padding: 10px 11px;
+  min-height: 61px;
+}
+.pickChip.suggested {
+  background: color-mix(in srgb, var(--bg) 38%, white);
+  border-color: color-mix(in srgb, var(--edge) 25%, white);
+}
+.suggested:hover {
+  border-color: var(--edge);
+}
+.suggested > svg {
+  color: var(--ink);
+  background: var(--bg);
+  padding: 4px;
+  height: 25px;
+  width: 25px;
+  border-radius: 50%;
+}
+.pickLabel {
+  display: block;
+  min-width: 0;
+  text-align: left;
+}
+.pickLabel b,
+.pickLabel small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pickLabel b {
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 660;
+}
+.pickLabel small span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pickLabel small {
+  display: flex;
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--ink);
+  font-weight: 520;
+}
+.pickChip.mine {
+  padding-right: 6px;
+  gap: 8px;
+}
+.pickOpen {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+}
+.pickOpen:hover b {
+  color: var(--purple);
+}
+.pickCheck {
+  height: 18px;
+  width: 18px;
+  flex: none;
+  border: 1.5px solid #a8b5ca;
+  border-radius: 5px;
+}
+.pickCheck:hover {
+  border-color: var(--purple);
+}
+.pickedDone .pickCheck {
+  color: #fff;
+  background: #158162;
+  border-color: #158162;
+}
+.pickedDone .pickCheck svg {
+  width: 14px;
+}
+.pickedDone b {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.pickRemove {
+  opacity: 0;
+  pointer-events: none;
+  width: 29px;
+  height: 31px;
+  flex: none;
+  color: #5c6b81;
+  transition:
+    opacity 0.12s,
+    background 0.12s;
+}
+.pickRemove:hover {
+  background: #feeeee;
+  color: #a23443;
+}
+.mine:hover .pickRemove,
+.pickRemove:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none), (pointer: coarse) {
+  .pickRemove {
+    opacity: 1;
+    pointer-events: auto;
+    width: 38px;
+    height: 38px;
+  }
+  .pickCheck {
+    width: 22px;
+    height: 22px;
+  }
+}
+#weekAdd {
+  display: flex;
+  gap: 8px;
+  width: min(100%, 365px);
+}
+#weekAdd input,
+#weekAdd button {
+  height: 34px;
+}
+#weekAdd button {
+  gap: 5px;
+  padding: 0 12px;
+}
+@media (max-width: 620px) {
+  #weekShelf > section {
+    padding: 14px;
+  }
+  #weekAdd {
+    width: 100%;
+  }
+  #weekAdd input,
+  #weekAdd button {
+    height: 40px;
+  }
+  #weekAdd input,
+  #focusTask {
+    font-size: 16px;
+  }
+  .pickHead {
+    gap: 8px;
+  }
+  #recWeek {
+    font-size: 12px;
+  }
+  .pickList {
+    max-height: 238px;
+  }
 }
 .weeklyTop {
   gap: 8px 14px;
