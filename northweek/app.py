@@ -1,3 +1,4 @@
+import os
 import secrets
 import threading
 import time
@@ -9,7 +10,7 @@ from zoneinfo import ZoneInfo, available_timezones
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
@@ -86,17 +87,20 @@ def send_pending():
         with db() as s:
             reminders(s)
             rows = s["pending"][:40]
+            apple = s["auth"].get("apple")
             zone = s["zone"]
         if not rows:
             with db() as s:
                 s["mailError"] = ""
             return
         try:
-            conn.mail(rows, zone)
+            conn.mail(rows, zone, apple)
         except Exception:
             with db() as s:
                 s["mailError"] = (
-                    "Gmail delivery failed. Retrying. Reconnect if this persists."
+                    "Check Mail and macOS Automation permission. Retrying email alerts."
+                    if apple
+                    else "Gmail delivery failed. Retrying. Check the Gmail API and reconnect if needed."
                 )
         else:
             with db() as s:
@@ -197,6 +201,11 @@ def state():
             weekLimits=s.get("weekLimits", DEFAULT_LIMITS),
             termDates=s.get("termDates", []),
             gmail=s["auth"].get("gmail", {}).get("email"),
+            appleMail=s["auth"].get("apple", {}).get("email"),
+            canApple=conn.apple_available(),
+            localGoogle=bool(
+                s.get("googleClient") and not os.getenv("GOOGLE_CLIENT_ID")
+            ),
             canvas="canvas" in s["auth"],
             developer=developer_state(s),
             syncedCourses=len(s.get("canvasCourses", [])),
@@ -691,7 +700,62 @@ def manual_sync():
     return True
 
 
+def available_addresses():
+    if not conn.apple_available():
+        raise HTTPException(404, "Apple Mail requires a Mac.")
+    try:
+        return conn.mail_accounts()
+    except Exception:
+        raise HTTPException(
+            409,
+            "Open Mail and allow access under System Settings → Privacy & Security → Automation, then try again.",
+        ) from None
+
+
+@app.post("/api/mail/accounts")
+def mail_accounts():
+    return available_addresses()
+
+
+class MailAccount(Model):
+    address: str = Field(min_length=3, max_length=254)
+
+
+@app.post("/api/mail/apple")
+def enable_apple(data: MailAccount):
+    with mail_lock:
+        if data.address not in available_addresses():
+            raise HTTPException(409, "Choose an active Mail account on this Mac.")
+        with db() as s:
+            if "gmail" in s["auth"] or "apple" in s["auth"]:
+                raise HTTPException(409, "Disconnect your current email first.")
+            s["auth"]["apple"] = {"email": data.address}
+            s.update(pending=[], mailError="")
+    return True
+
+
+@app.post("/api/mail/test")
+def test_mail():
+    with mail_lock:
+        with db() as s:
+            apple = s["auth"].get("apple")
+            if not apple and "gmail" not in s["auth"]:
+                raise HTTPException(409, "Connect your email first.")
+            zone = s["zone"]
+        try:
+            conn.mail([], zone, apple)
+        except Exception:
+            raise HTTPException(
+                409,
+                "Check Mail and macOS Automation permission."
+                if apple
+                else "Check that Gmail API is enabled, then reconnect Gmail.",
+            ) from None
+    return True
+
+
 class GoogleClient(Model):
+    desktop: bool = False
     client_id: str = Field(
         pattern=r"^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$", max_length=512
     )
@@ -699,11 +763,33 @@ class GoogleClient(Model):
 
 
 @app.post("/api/google-client")
-def set_google(data: GoogleClient):
+async def set_google(request: Request):
+    # Never reflect malformed secrets in a FastAPI validation response.
+    try:
+        data = GoogleClient.model_validate(await request.json())
+    except (ValueError, TypeError):
+        raise HTTPException(
+            422, "Choose the original Google desktop or web client JSON."
+        ) from None
     with db() as s:
-        if all(conn.config("gmail", s).values()) or "gmail" in s["auth"]:
+        if os.getenv("GOOGLE_CLIENT_ID") or "googleClient" in s or "gmail" in s["auth"]:
             raise HTTPException(409, "A Google client is already configured.")
-        s["googleClient"] = data.model_dump()
+        s["googleDesktop"] = data.desktop
+        s["googleClient"] = data.model_dump(exclude={"desktop"})
+    return True
+
+
+@app.post("/api/google-client/remove")
+def remove_google():
+    with login_lock, mail_lock, db() as s:
+        if "gmail" in s["auth"] or os.getenv("GOOGLE_CLIENT_ID"):
+            raise HTTPException(
+                409, "Disconnect Gmail first or check your local configuration."
+            )
+        s.pop("googleClient", None)
+        s.pop("googleDesktop", None)
+        attempts.pop("google", None)
+        flows.pop("gmail", None)
     return True
 
 
@@ -759,52 +845,87 @@ def signout():
     return True
 
 
+@app.get("/")
+def desktop_return(request: Request, state: str = "", code: str = "", error: str = ""):
+    # Desktop clients redirect to the loopback root. Check state AND the
+    # corresponding browser cookie in the usual callback for each flow.
+    if state and (code or error):
+        if state == request.cookies.get("nw_gmail"):
+            return callback(request, "gmail", state, code, error)
+        if state == request.cookies.get("nw_signin"):
+            return identity_callback(request, state, code, error=error)
+        return RedirectResponse("/#failed")
+    return FileResponse(Path(__file__).parent / "web" / "index.html")
+
+
 @app.post("/api/connect/{provider}")
 def connect(provider: Provider):
-    if provider == "canvas":
+    with mail_lock:
         with db() as s:
-            if s["auth"].get("canvas", {}).get("developer"):
+            if provider == "canvas" and s["auth"].get("canvas", {}).get("developer"):
                 raise HTTPException(409, "Disconnect developer testing first.")
-    if not conn.enabled(provider):
-        raise HTTPException(400, "Configure OAuth in .env first.")
-    key = secrets.token_urlsafe(32)
-    flows[provider] = (key, now() + 600)
-    res = JSONResponse({"url": conn.authorize(provider, key)})
-    res.set_cookie("nw_" + provider, key, httponly=True, max_age=600, samesite="lax")
-    return res
+            if provider == "gmail" and "apple" in s["auth"]:
+                raise HTTPException(409, "Disconnect Apple Mail first.")
+        if not conn.enabled(provider):
+            raise HTTPException(400, "Connect your account in Settings first.")
+        key = secrets.token_urlsafe(32)
+        verifier = secrets.token_urlsafe(48) if provider == "gmail" else None
+        redirect = (
+            conn.google_redirect("gmail")
+            if provider == "gmail"
+            else conn.ORIGIN + "/callback/canvas"
+        )
+        flows[provider] = (key, now() + 600, verifier, redirect)
+        res = JSONResponse({"url": conn.authorize(provider, key, verifier, redirect)})
+        res.set_cookie(
+            "nw_" + provider, key, httponly=True, max_age=600, samesite="lax"
+        )
+        return res
 
 
 @app.get("/callback/{provider}")
-def callback(request: Request, provider: Provider, state: str = "", code: str = ""):
-    saved = flows.get(provider)
-    if (
-        not saved
-        or saved[1] < now()
-        or saved[0] != state
-        or request.cookies.get("nw_" + provider) != state
-        or not code
-    ):
-        return RedirectResponse("/#failed")
-    flows.pop(provider, None)
-    try:
-        auth = conn.exchange(
-            provider,
-            grant_type="authorization_code",
-            code=code,
-            redirect_uri=f"{conn.ORIGIN}/callback/{provider}",
-        )
-        with mail_lock, db() as s:
-            if provider == "gmail":
-                s.update(pending=[], mailError="")
-            elif s["auth"].get("canvas", {}).get("developer"):
-                return RedirectResponse("/#failed")
-            elif s["auth"].get("canvas", {}).get("user") != auth.get("user"):
-                clear_remote(s)
-            s["auth"][provider] = auth
-        wake.set()
-        return RedirectResponse("/#connected")
-    except Exception:
-        return RedirectResponse("/#failed")
+def callback(
+    request: Request,
+    provider: Provider,
+    state: str = "",
+    code: str = "",
+    error: str = "",
+):
+    with mail_lock:
+        saved = flows.get(provider)
+        if (
+            not saved
+            or saved[0] != state
+            or request.cookies.get("nw_" + provider) != state
+        ):
+            return RedirectResponse("/#failed")
+        flows.pop(provider)
+        target = "/#failed"
+        if code and not error and saved[1] >= now():
+            try:
+                fields = dict(
+                    grant_type="authorization_code", code=code, redirect_uri=saved[3]
+                )
+                if provider == "gmail":
+                    fields["code_verifier"] = saved[2]
+                auth = conn.exchange(provider, **fields)
+                with db() as s:
+                    if provider == "gmail":
+                        if "apple" in s["auth"]:
+                            raise ValueError("Active email changed")
+                        s.update(pending=[], mailError="")
+                    elif s["auth"].get("canvas", {}).get("developer"):
+                        raise ValueError("Active Canvas connection changed")
+                    elif s["auth"].get("canvas", {}).get("user") != auth.get("user"):
+                        clear_remote(s)
+                    s["auth"][provider] = auth
+                wake.set()
+                target = "/#connected"
+            except Exception:
+                pass
+        res = RedirectResponse(target)
+        res.delete_cookie("nw_" + provider)
+        return res
 
 
 def clear_remote(s):
@@ -821,7 +942,7 @@ def clear_remote(s):
 
 
 @app.post("/api/disconnect/{provider}")
-def disconnect(provider: Provider):
+def disconnect(provider: Literal["gmail", "apple", "canvas"]):
     with mail_lock, db() as s:
         if provider == "canvas":
             try:
@@ -830,8 +951,11 @@ def disconnect(provider: Provider):
                 raise HTTPException(
                     409, "Unlock Keychain and retry disconnecting."
                 ) from None
+        flows.pop(provider, None)
+        if provider != "canvas" and provider not in s["auth"]:
+            return True
         s["auth"].pop(provider, None)
-        if provider == "gmail":
+        if provider != "canvas":
             s.update(pending=[], mailError="")
         else:
             clear_remote(s)
