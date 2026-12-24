@@ -36,12 +36,7 @@ Windows 用户可安装带 Python Launcher 的 Python，运行 `start.cmd`。Lin
 右上角 **Sign in** 支持自己的 ChatGPT 或 Google 账号。每台电脑的数据独立。登录用于确认身份，所有人共用同一台电脑上的一份本地数据。退出账号不会锁住日历或清除学习记录，也不会断开另行授权的 Gmail、Canvas 或 Codex。请使用自己的操作系统账户。
 
 - **Continue with ChatGPT** 使用 [官方开源应用登录流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)，在官方页面完成授权。自动生成学习计划仍需下文的 Codex 登录，也可以直接复制提示词。
-- **Set up Google sign-in** 需要先在 [Google Cloud](https://console.cloud.google.com/auth/clients) 创建 Web 应用 OAuth 客户端，设置同意屏幕，测试模式要添加测试用户。添加以下两个回调地址，下载客户端 JSON 并在网站选择该文件，然后点 **Continue with Google**。仅登录时不会获得 Gmail 发信权限。
-
-```text
-http://127.0.0.1:8765/callback/google
-http://127.0.0.1:8765/callback/gmail
-```
+- **Google sign-in** 只用来验证邮箱。已配置的电脑可直接点 **Continue with Google**，首次配置见下方「提醒和 Gmail」。仅使用课表、Quercus 或 Mac 自带邮件提醒时，可以跳过 Google 登录。
 
 分享时直接发顶部下载链接。请勿发送已经配置过的文件夹、密钥、个人课表或数据库。
 
@@ -71,16 +66,23 @@ http://127.0.0.1:8765/callback/gmail
 
 ## 提醒和 Gmail
 
-首次同步会建立现有作业清单，以后发现新增任务或截止日期变化时提醒。距离截止不超过 72 小时且仍未完成的任务会触发一次提醒。首次导入或恢复运行时也会检查。点击铃铛查看记录。浏览器通知在 Settings → Desktop alerts 开启，需要页面保持打开。
+首次同步会建立现有作业清单，以后发现新增任务或截止日期变化时提醒。距离截止不超过 72 小时且仍未完成的任务会触发一次提醒。首次导入或恢复运行时也会检查。点击铃铛查看记录。浏览器通知在 Settings → Study reminders → Enable alerts 开启，需要页面保持打开。
 
 默认每轮同步完成后等 60 秒再次检查，页面约每 15 秒刷新。学校缓存、网络、休眠和接口故障都会造成延迟，无法保证发布同秒送达。保留 Quercus 自带通知，别关闭重要课程的官方提醒。
 
-Gmail 是可选的本人邮件提醒通道，不读收件箱。配置流程如下。
+**在 Mac 上收邮件最简单的方法**是使用系统自带的「邮件」App。可使用已经添加的 Gmail 地址，无需在 Google Cloud 创建应用。
 
-1. 前往 [Google Cloud](https://console.cloud.google.com/) 创建自己的项目，启用 Gmail API，设置 OAuth 同意屏幕。测试模式下把自己的邮箱加入测试用户。
-2. 创建 Web application 类型的 OAuth 客户端，回调地址精确填写 `http://127.0.0.1:8765/callback/gmail`。
-3. 如果已通过网页导入上述 Google 客户端，可直接在设置中授权。手动配置时，如果还没有 `.env`，在项目目录运行 `cp .env.example .env`。用编辑器填入 `GOOGLE_CLIENT_ID` 和 `GOOGLE_CLIENT_SECRET`，保存并重启。在 **Settings → Connect Gmail** 授权。测试授权过期时重新连接。
-4. 新建一个明天截止的个人任务，检查铃铛和邮箱。关掉网页后只要本机服务仍在运行、电脑保持唤醒，邮件提醒就能继续处理。
+1. 若还没有邮箱，先在 Mac 的「邮件 → 添加账户」里登录自己的邮箱。
+2. 在 Northweek 点 **Settings → Study reminders → Use Apple Mail**，根据系统提示允许控制「邮件」。选择自己的地址，点 **Enable email reminders**。
+3. 点 **Send test email** 后查看收件箱、已发送和发件箱。邮件由本机「邮件」App 处理，发送请求成功不代表已经送达。系统拒绝权限时，可在「系统设置 → 隐私与安全性 → 自动化」检查启动 Northweek 的程序。切换到后台自启后可能需要重新授权。
+4. 可以关掉网页，保持电脑唤醒、本机服务运行。邮箱只接收开启后新产生的提醒。点 **Disconnect** 停止后续邮件，原有课程和任务保留。
+
+**需要 Google 登录或使用 Gmail API 直接发信时**，首次配置一次即可。公开下载包不含客户凭证。
+
+1. 在 [Google Cloud](https://console.cloud.google.com/auth/clients) 选择自己的项目，按页面提示设置受众，测试模式下添加自己的邮箱。要让 Gmail API 发信，还需在同一项目中[启用 Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com)。
+2. 选择 **Create client → Desktop app**，命名 Northweek，下载 JSON 文件并保存在项目文件夹外。桌面客户端免填回调地址。
+3. 只登录就点 **Sign in → Google sign-in**。需要邮件提醒就点 **Settings → Study reminders → Set up Gmail**，Mac 上是 **Google setup**。选择或拖入 JSON 文件后，网站会直接跳转到对应的 Google 授权页面。两种用途独立，只有邮件提醒才会请求发信权限。测试授权到期后可重新连接。
+4. 以前配置的 Web 客户端及本地 `.env` 仍然可用，回调地址见英文 README。如需更换导入文件，先断开 Gmail，再点 **Settings → Google settings → Forget imported Google file**。撤销 Google 账号授权需在 Google 侧操作。
 
 Mac 用户可选登录后自启。先把项目放在 `~/Projects/Northweek` 等稳定位置，运行一次 `sh start.sh` 确认成功，然后按 Control+C 停止。运行 `python3 mac_background.py install` 安装当前用户的后台服务。卸载使用 `python3 mac_background.py remove`。移动文件或切回手动启动前先卸载。不要同时运行两个服务。
 
