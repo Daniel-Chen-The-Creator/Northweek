@@ -141,6 +141,24 @@ def monday(day):
     return day - timedelta(days=day.weekday())
 
 
+def task_weeks(task, zone):
+    """Manual goals and bookings count as picks. Sync alone never picks a task."""
+    weeks = set()
+    if task["source"] == "local":
+        for value in (task.get("week"), (task.get("block") or {}).get("day")):
+            if value:
+                weeks.add(monday(date.fromisoformat(value)).isoformat())
+        if task.get("due"):
+            day = datetime.fromtimestamp(task["due"], zone).date()
+            weeks.add(monday(day).isoformat())
+    for week, selected in task.get("weekPicks", {}).items():
+        if selected:
+            weeks.add(week)
+        else:
+            weeks.discard(week)
+    return sorted(weeks)
+
+
 def weekly_plan(s, start, limits, now):
     """Pack this week's work into free local time. Never move a manual booking."""
     days = [(start + timedelta(days=i)).isoformat() for i in range(7)]
@@ -200,16 +218,9 @@ def weekly_plan(s, start, limits, now):
         block = task.get("block")
         if block and block["day"] in booked:
             reserve(block["day"], block)
-        if task["done"]:
+        if task["done"] or days[0] not in task_weeks(task, now.tzinfo):
             continue
         due = datetime.fromtimestamp(task["due"], now.tzinfo) if task["due"] else None
-        target = (
-            due.date().isoformat()
-            if due
-            else task.get("week") or (block and block["day"])
-        )
-        if target not in booked:
-            continue
         hours = task.get("estimatedHours")
         if block and not hours:
             continue
