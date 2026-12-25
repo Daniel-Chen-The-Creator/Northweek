@@ -21,6 +21,19 @@ Mac 在苹果菜单的“关于本机”里查看芯片。当前安装包未经 
 3. 关掉浏览器标签页后，保持电脑唤醒并最小化小窗口即可继续提醒。点 **Open planner** 重新打开网页。点 **Quit** 或关闭小窗口会停止同步和提醒。
 4. 要卸载时先退出程序。Mac 从应用程序中移除，Windows 在设置的已安装应用中卸载。卸载会保留个人数据。
 
+## 从 v0.10.0 升级
+
+先退出旧版，备份个人数据目录，按上表手动安装一次 v0.11.0。之后，桌面版每次启动和运行期间每 12 小时检查一次 GitHub 正式版。打开 **Settings → Desktop updates** 可手动检查。阅读说明，保存工作并暂停计时，确认安装后才会下载并重启。
+
+Mac 建议使用可写的 Applications 文件夹，Windows 使用默认的个人安装目录。自定义目录、只读位置或源码版需要手动升级。应用内升级会核对 GitHub 文件摘要和 SHA256SUMS.txt，退出旧服务，在个人数据目录的 `backups` 下备份数据库，并用临时数据测试新版启动。安装或启动自检失败时，程序会尝试恢复旧版。断电等意外可能需要手动恢复。备份包含私人数据，请勿分享。
+
+## 查看某一节课
+
+1. 在 **Week** 或 **Agenda** 点一节课，查看时间、原教室、课堂主题、阅读、准备事项、要带的东西，以及从当天起两周内最近的六项未完成作业。停课、换教室、改时间或小测请点 **Original** 核实。无法确定日期或班号时看 **Course updates → Check**。
+2. 展开 **Add notes or analyze course material**，可以直接手写和保存笔记。点 **Use class notices** 选用匹配的公告摘录，**Get syllabus** 从已连接的 Canvas 获取可用大纲，**Add PDF** 在本机读取可选中文字的 PDF，文件不超过 6 MB，最多取前 40 页。还可粘贴每周安排。请核对周次、日期和班号。
+3. 点 **Preview AI request** 查看准备发送的日期、周次和文本，删掉个人信息和禁止分享的内容。点 **Send to Codex** 才调用 AI。需要另装 Codex CLI 并用 `codex login` 登录自己的 ChatGPT。也可点 **Copy request** 手动使用。核对引用后点 **Append to notes → Save notes**，只保存这一节的笔记。
+4. 需要邮件时先连 Gmail 或 Apple Mail，启用课程标记，再点 **Settings → Quercus / Canvas → Email class changes and quizzes**。首次同步先记录已有内容，后续新匹配到的变动和小测会进通知中心，可选邮件提醒。请保持电脑唤醒和应用运行。
+
 ## 用源码 ZIP 启动（首次需要联网）
 
 1. 安装 [Python 3.12](https://www.python.org/downloads/)，也支持 3.11 和 3.13。将压缩包解压，把 Nortivation 文件夹放到固定位置。
@@ -103,7 +116,7 @@ sh start.sh
 
 1. 先保存本学期课表，核对开学日期、班号和单双周。连接有相应权限的 Quercus API 后，点 **Settings → Quercus / Canvas → Sync now**，稍等后台检查。仅用 `.ics` 订阅无法获取公告和课程正文。
 2. 点 **Weekly calendar → Course updates**，或在 **Week / Agenda** 里点有标记的课。**Change** 表示可能停课或改期，**Topic** 是授课内容，**Prepare** 是课前准备。普通公告按发布日期显示。只有日期、无法对应具体课节的标记会出现在 **Notes** 行。
-3. **All** 可查看其他周，**Check** 集中显示需要核实的内容。点 **Open original on Canvas** 核对老师原文和班号。点 **Add to weekly to-do** 可修改标题后加入本地待办。标记不会自动删课、改学习计划、发邮件或更改导出的日历。
+3. **All** 可查看其他周，**Check** 集中显示需要核实的内容。点 **Open original on Canvas** 核对老师原文和班号。点 **Add to weekly to-do** 可修改标题后加入本地待办。标记不会自动删课、改学习计划或更改导出的日历。变动邮件需单独开启。
 4. 用 **Hide note** 隐藏单条标记。在设置的 **Course updates** 下可恢复、查看读取失败的栏目，或单独关闭标记。重新保存课表或修改时区后会清除缓存及隐藏记录，重新匹配。
 
 默认每轮同步检查近 28 天的可见公告，约每 15 分钟检查一次 Modules 及其条目标题和 Pages 正文。权限、限流、休眠及网络会影响刷新。显示 **Saved** 时为旧记录，暂不附到课节。每门课的每类来源最多检查 350 份内容、保留 120 条标记。长文和复杂表格可能只识别一部分。
