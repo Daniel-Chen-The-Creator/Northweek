@@ -1,10 +1,27 @@
 # Nortivation 中文上手指南
 
-**[一键下载最新版 ZIP](https://github.com/Daniel-Chen-The-Creator/Nortivation/archive/refs/heads/main.zip)**
+**[下载 Mac 或 Windows 安装包](https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest)** · [下载源码 ZIP](https://github.com/Daniel-Chen-The-Creator/Nortivation/archive/refs/heads/main.zip)
 
-这是一个单人、本地部署的大学学习网站。界面采用英文，默认多伦多时区。第一次运行需要联网安装依赖。课程、手动任务、周历和专注计时器都可以离线用。
+这是一个单人、本地部署的大学学习网站。界面采用英文，默认多伦多时区。桌面安装包已内置 Python 和运行依赖。课程、手动任务、周历和专注计时器都可以离线用。
 
-## 在 Mac 上开始
+## 推荐使用桌面安装包
+
+只需从 [Releases](https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest) 下载与你的电脑匹配的一个文件。安装后无需另外安装 Python、VS Code 或 Git。
+
+| 电脑 | 下载与安装 |
+| --- | --- |
+| Mac，M 系列芯片 | 打开 [Apple Silicon 版](https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest/download/Nortivation-macOS-Apple-Silicon.dmg)，把 Nortivation 拖入 Applications。 |
+| Mac，Intel 处理器 | 打开 [Intel 版](https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest/download/Nortivation-macOS-Intel.dmg)，把 Nortivation 拖入 Applications。 |
+| Windows x64 | 运行 [Windows 安装程序](https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest/download/Nortivation-Windows-x64-Setup.exe)，安装完成后从开始菜单打开。 |
+
+Mac 在苹果菜单的“关于本机”里查看芯片。当前安装包未经 Apple Developer ID 签名和公证，也没有 Windows 发布者证书，系统可能会提示或阻止启动。请核对发布来源与 SHA256SUMS.txt，也可使用下方的源码方式。
+
+1. 升级前先退出旧程序，使用 Mac 后台自启的用户需要先停用旧服务。桌面版沿用原有本地数据库。若原来在项目里配置过 `.env`，请先核对并将自己的配置放入 `~/.nortivation/.env`，切勿分享。
+2. 打开 Nortivation，默认浏览器会自动打开[学习网站](http://127.0.0.1:8765)。点 **Upload PDF** 上传课表，或点 **Add task** 创建任务。账号连接仍需个人单独配置。
+3. 关掉浏览器标签页后，保持电脑唤醒并最小化小窗口即可继续提醒。点 **Open planner** 重新打开网页。点 **Quit** 或关闭小窗口会停止同步和提醒。
+4. 要卸载时先退出程序。Mac 从应用程序中移除，Windows 在设置的已安装应用中卸载。卸载会保留个人数据。
+
+## 用源码 ZIP 启动（首次需要联网）
 
 1. 安装 [Python 3.12](https://www.python.org/downloads/)，也支持 3.11 和 3.13。将压缩包解压，把 Nortivation 文件夹放到固定位置。
 2. 双击 `Nortivation.command`。如果 Mac 无法直接打开启动文件，在终端输入 `cd `，留一个空格，将 Nortivation 文件夹拖入终端，按回车。再运行 `sh start.sh`。
