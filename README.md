@@ -207,7 +207,15 @@ MIT for original code. Inter is included under the [SIL Open Font License](norti
 
 ## Build and verify the installers
 
-Use Python 3.12 with Tk in a clean virtual environment on each target architecture. Windows also needs Inno Setup 6. macOS uses the system disk image and signing tools. Run these commands from the project root.
+Use Python 3.12 with Tk in a clean virtual environment on each target architecture. Windows also needs Inno Setup 6. macOS uses the system disk image and signing tools.
+
+On an **Intel Mac** building from source, install the Xcode Command Line Tools, Rust and Homebrew OpenSSL 3. Run the following step in the build environment to keep the extension independent of Python’s own OpenSSL library. End users of the DMG can skip this step.
+
+```sh
+OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 python -m pip install --no-cache-dir --no-binary cryptography cryptography
+```
+
+For all platforms run these commands from the project root.
 
 ```sh
 python -m pip install -r desktop/requirements.txt
