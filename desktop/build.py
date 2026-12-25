@@ -161,6 +161,8 @@ def freeze():
                 "app.js",
                 "styles.css",
                 "icons.js",
+                "brief.js",
+                "brief.css",
                 "inter.woff2",
                 "Inter-LICENSE.txt",
                 "mark.svg",

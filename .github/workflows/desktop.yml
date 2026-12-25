@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 env:
-  VERSION: '0.10.0'
+  VERSION: '0.11.0'
   PYTHONUTF8: '1'
 
 jobs:
@@ -123,6 +123,13 @@ jobs:
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## What's new
+
+          - Open a class to see readings, preparation, supplies, linked announcements and upcoming deadlines. Review changes against the original source.
+          - Add text from a course PDF locally. Optionally send selected text to Codex using your own ChatGPT login, then review and save the draft.
+          - Opt in to email for new schedule changes and quizzes in Settings. Requires Canvas course access and a connected mail account.
+          - Install this release manually once. Future desktop releases appear in Settings with notes, a confirmation step, integrity checks, a local database backup and a startup test before the new app opens your planner.
+
           ## Install Nortivation
 
           Python and the planner dependencies are built in. Choose one installer below.

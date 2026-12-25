@@ -15,8 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
+from . import briefs, planner, releases, updates
 from . import connections as conn
-from . import planner, updates
 from .store import ROOT, db, milliseconds, reconcile, reminders, stop_interval
 from .timetable import Model, T, Term, export, parse_csv, parse_pdf
 
@@ -177,6 +177,11 @@ async def local_only(request: Request, call_next):
         if h.get("x-nortivation") != "1" or h.get("origin", conn.ORIGIN) != conn.ORIGIN:
             return Response(status_code=403)
     if request.method == "POST":
+        if releases.public()["status"] in ("downloading", "installing"):
+            return JSONResponse(
+                {"detail": "An update is in progress. Wait for restart."},
+                status_code=409,
+            )
         length = h.get("content-length", "")
         if not length.isdigit() or int(length) > 6_000_000 or "transfer-encoding" in h:
             return Response(status_code=413)
@@ -226,6 +231,7 @@ def state():
             canvas="canvas" in s["auth"],
             developer=developer_state(s),
             courseUpdates=updates.public(s),
+            software=releases.public(),
             syncedCourses=len(s.get("canvasCourses", [])),
             feed=bool(conn.FEED or s.get("calendarUrl")),
             customFeed=bool(s.get("calendarUrl")),
@@ -770,8 +776,40 @@ def manual_sync():
     return True
 
 
+class SoftwareAction(Model):
+    action: Literal["check", "install"]
+    tag: str = Field(default="", max_length=24)
+    confirm: bool = False
+
+
+@app.get("/api/software")
+def software_status():
+    return releases.public()
+
+
+@app.post("/api/software")
+def software(data: SoftwareAction, request: Request):
+    if request.headers.get("origin") != conn.ORIGIN or (
+        data.action == "install" and not data.confirm
+    ):
+        raise HTTPException(403, "Confirm this release in the local planner.")
+    with db() as s:
+        if data.action == "install" and (
+            planner.busy.locked()
+            or (s["focus"]["active"] or {}).get("since") is not None
+        ):
+            raise HTTPException(
+                409, "Pause your timer and finish AI requests before updating."
+            )
+        if not releases.start(data.action, data.tag):
+            raise HTTPException(
+                409, "Check for updates in the installed desktop app first."
+            )
+    return releases.public()
+
+
 class UpdateAction(Model):
-    action: Literal["on", "off", "hide", "restore"]
+    action: Literal["on", "off", "hide", "restore", "mail-on", "mail-off"]
     marker: str = Field(default="", max_length=24)
 
 
@@ -781,7 +819,15 @@ def update_preferences(data: UpdateAction):
         info = updates.public(s)
         if not info or not info["allowed"]:
             raise HTTPException(409, "Course updates require Canvas access.")
-        if data.action == "hide":
+        if data.action == "mail-on":
+            if not info["on"] or not ("gmail" in s["auth"] or "apple" in s["auth"]):
+                raise HTTPException(
+                    409, "Enable course updates and connect your email first."
+                )
+            s["courseMail"] = True
+        elif data.action == "mail-off":
+            updates.disable_mail(s)
+        elif data.action == "hide":
             if data.marker not in {m["id"] for m in info["markers"]}:
                 raise HTTPException(409, "This notice changed. Reopen the calendar.")
             s["hiddenNotices"] = [*s.get("hiddenNotices", []), data.marker][-1000:]
@@ -789,6 +835,7 @@ def update_preferences(data: UpdateAction):
             s.pop("hiddenNotices", None)
         else:
             updates.reset(s)
+            updates.disable_mail(s)
             s["showUpdates"] = data.action == "on"
             if s["showUpdates"]:
                 updates.request(True)
@@ -825,7 +872,7 @@ def enable_apple(data: MailAccount):
             if "gmail" in s["auth"] or "apple" in s["auth"]:
                 raise HTTPException(409, "Disconnect your current email first.")
             s["auth"]["apple"] = {"email": data.address}
-            s.update(pending=[], mailError="")
+            s.update(pending=[], mailError="", courseMail=False)
     return True
 
 
@@ -1014,7 +1061,7 @@ def callback(
                     if provider == "gmail":
                         if "apple" in s["auth"]:
                             raise ValueError("Active email changed")
-                        s.update(pending=[], mailError="")
+                        s.update(pending=[], mailError="", courseMail=False)
                     elif s["auth"].get("canvas", {}).get("developer"):
                         raise ValueError("Active Canvas connection changed")
                     elif s["auth"].get("canvas", {}).get("user") != auth.get("user"):
@@ -1034,6 +1081,7 @@ def callback(
 def clear_remote(s):
     updates.reset(s)
     s.pop("showUpdates", None)
+    updates.disable_mail(s)
     s.pop("noticeRetry", None)
     s.update(
         tasks={k: t for k, t in s["tasks"].items() if t["source"] == "local"},
@@ -1060,9 +1108,10 @@ def disconnect(provider: Literal["gmail", "apple", "canvas"]):
         flows.pop(provider, None)
         if provider != "canvas" and provider not in s["auth"]:
             return True
+        updates.disable_mail(s)
         s["auth"].pop(provider, None)
         if provider != "canvas":
-            s.update(pending=[], mailError="")
+            s.update(pending=[], mailError="", courseMail=False)
         else:
             clear_remote(s)
     wake.set()
@@ -1172,4 +1221,5 @@ def plan(data: Plan):
         planner.busy.release()
 
 
+app.include_router(briefs.router)
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True))

@@ -1,0 +1,169 @@
+dialog:has(.briefCard) {
+  width: min(640px, 94vw);
+}
+.briefCard,
+.briefEditor[open],
+#aiReview:not(:empty) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 15px;
+  overflow-wrap: anywhere;
+}
+.briefCard p,
+.briefCard small,
+.briefEmpty,
+.briefCard q {
+  color: #54637d;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.briefCard button,
+.briefCard a {
+  white-space: normal;
+  text-align: left;
+}
+.briefHeading {
+  border-radius: 14px;
+  padding: 17px 20px;
+  color: #e4f0ff;
+  background: linear-gradient(115deg, #132946 30%, #144665);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.briefHeading b {
+  color: #a6feed;
+  background: #08263b88;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-weight: 600;
+}
+.briefHeading h3 {
+  font-size: 22px;
+  color: #fff;
+  margin: 7px 0 1px;
+}
+.briefRow {
+  display: grid;
+  grid-template-columns: minmax(95px, 24%) minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.5;
+}
+.briefRow h3,
+.briefEditor h3 {
+  font-size: 14px;
+  margin: 0;
+  color: #1c3353;
+}
+.briefWarning {
+  background: #fff3e6;
+  border: 1px solid #f7d8ac;
+  padding: 13px;
+  border-radius: 10px;
+}
+.briefWarning h3,
+.briefCard .verifyClass {
+  color: #8a410e;
+}
+.briefPersonal {
+  white-space: pre-wrap;
+}
+.briefSource + .briefSource,
+.briefSource + .briefPersonal,
+.briefDeadline + .briefDeadline {
+  margin-top: 10px;
+}
+.briefSource .row {
+  margin-top: 4px;
+  gap: 16px;
+}
+.briefDeadline {
+  display: grid;
+  color: #2148b6;
+  gap: 3px;
+  width: 100%;
+  justify-content: start;
+}
+.briefDeadline span {
+  font-size: 12px;
+  color: #596781;
+}
+.briefEditor {
+  border-radius: 12px;
+  background: #f6f8fd;
+  padding: 15px;
+  border: 1px solid #dee5f4;
+}
+.briefEditor summary {
+  cursor: pointer;
+  color: #2148b6;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.briefEditor summary svg {
+  vertical-align: middle;
+  margin: 0 4px;
+}
+.briefEditor label {
+  gap: 6px;
+}
+.briefEditor textarea {
+  resize: vertical;
+  font:
+    14px/1.45 Inter,
+    sans-serif;
+  width: 100%;
+  border: 1px solid #cbd6e8;
+  border-radius: 8px;
+  color: #162c4b;
+  padding: 10px;
+}
+.briefEditor textarea:focus-visible {
+  outline: 2px solid #3563ca;
+}
+#aiReview:not(:empty) {
+  background: white;
+  border: 1px solid var(--line);
+  padding: 14px;
+  border-radius: 11px;
+}
+dialog pre.briefPrompt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 230px;
+  overflow: auto;
+  font:
+    13px/1.55 Inter,
+    sans-serif;
+  margin: 0;
+  padding: 12px;
+  background: #eef3fb;
+  color: #243853;
+}
+.aiPoint {
+  border-left: 3px solid #6197ab;
+  padding-left: 10px;
+}
+.newVersion {
+  margin-top: 15px;
+  padding: 12px 18px;
+  background: #e7efff;
+  border-radius: 12px;
+  color: #173975;
+}
+@media (max-width: 530px) {
+  .briefRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  dialog:has(.briefCard) .dialogBody {
+    padding: 14px;
+  }
+  .briefEditor {
+    padding: 12px;
+  }
+  .briefHeading h3 {
+    font-size: 19px;
+  }
+}

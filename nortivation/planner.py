@@ -14,8 +14,18 @@ from .timetable import occurrences
 busy = threading.Lock()
 
 
+def cli_path():
+    folders = [os.environ.get("PATH", ""), os.path.expanduser("~/.local/bin")]
+    if os.name == "nt":
+        if os.environ.get("APPDATA"):
+            folders.append(os.path.join(os.environ["APPDATA"], "npm"))
+    else:
+        folders += ["/opt/homebrew/bin", "/usr/local/bin"]
+    return os.pathsep.join(f for f in folders if f)
+
+
 def available():
-    return bool(shutil.which("codex"))
+    return bool(shutil.which("codex", path=cli_path()))
 
 
 def data(s):
@@ -69,6 +79,10 @@ Maximum 300 words. Daily study minutes limit: """
         + "\n"
         + json.dumps(numbers)
     )
+    return dict(plan=ask(prompt), titles=titles)
+
+
+def ask(prompt):
     env = {
         k: os.environ[k]
         for k in (
@@ -86,7 +100,8 @@ Maximum 300 words. Daily study minutes limit: """
         )
         if k in os.environ
     }
-    cli = shutil.which("codex")
+    env["PATH"] = cli_path()
+    cli = shutil.which("codex", path=env["PATH"])
     if not cli:
         raise ValueError("Install Codex")
     with tempfile.TemporaryDirectory() as folder:
@@ -96,6 +111,7 @@ Maximum 300 words. Daily study minutes limit: """
                 [cli, *args],
                 input=stdin,
                 text=True,
+                encoding="utf-8",
                 cwd=folder,
                 env=env,
                 capture_output=True,
@@ -124,7 +140,7 @@ Maximum 300 words. Daily study minutes limit: """
         result = run(args, prompt, 150)
         if not result.stdout.strip():
             raise ValueError("No plan returned")
-        return dict(plan=result.stdout.strip(), titles=titles)
+        return result.stdout.strip()
 
 
 # The weekly calendar works entirely offline, independently of the optional CLI.

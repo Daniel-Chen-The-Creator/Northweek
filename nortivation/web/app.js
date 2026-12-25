@@ -1,3 +1,4 @@
+import { createAssistant } from "./brief.js";
 import { icon } from "./icons.js";
 const $ = (s) => document.querySelector(s),
   dialog = $("#dialog");
@@ -94,11 +95,25 @@ function clock() {
   today = now.slice(0, 10);
 }
 
+const assistant = createAssistant({
+  api,
+  button,
+  esc,
+  icon,
+  link,
+  local,
+  modal,
+  pretty,
+  refresh,
+  state: () => s,
+  toast,
+});
 async function refresh(force = true) {
   const data = await api("state");
   const changed =
     !live ||
     data.revision !== live.revision ||
+    data.software?.status !== live.software?.status ||
     data.syncing !== live.syncing ||
     data.courseUpdates?.scanning !== live.courseUpdates?.scanning;
   live = data;
@@ -938,6 +953,7 @@ function render() {
     button("account", "", s.identity ? "My account" : "Sign in", "account");
   const warning = schoolWarning();
   $("#banner").innerHTML =
+    assistant.banner(s.software) +
     warning +
     [warning ? "" : s.error, s.mailError]
       .filter(Boolean)
@@ -1008,7 +1024,7 @@ function markerStyle(n) {
     ? "verify"
     : n.kind === "Class change"
       ? "change"
-      : n.kind === "Prepare"
+      : ["Prepare", "Quiz"].includes(n.kind)
         ? "prep"
         : "news";
 }
@@ -1041,7 +1057,7 @@ function updatesStrip(w) {
     review = notices().filter((n) => n.review && !n.day).length;
   const highlight =
     week.find((n) => n.kind === "Class change" && !n.stale) ||
-    week.find((n) => n.kind === "Prepare") ||
+    week.find((n) => ["Prepare", "Quiz"].includes(n.kind)) ||
     week[0];
   const caption = highlight
     ? highlight.course +
@@ -1068,6 +1084,8 @@ function markerSettings() {
    info.on
      ? `<small>${info.scanning ? "Checking course material…" : info.limited ? "Canvas requested a pause. Showing saved notes." : info.checked ? "Last result · " + local(info.checked).replace("T", " ") : "Waiting for the next sync"}</small>
  ${info.issues.length ? `<details><summary>${info.issues.length} sources need attention</summary>${info.issues.map((x) => `<p>${esc(x)}</p>`).join("")}</details>` : ""}
+ <p>New class changes and quizzes appear in Notifications. ${s.gmail || s.appleMail ? "Email includes the course, date and notice excerpt." : "Connect email above to receive these by mail."}</p>
+ ${s.gmail || s.appleMail ? button("noticePref", "bell", info.mail ? "Turn off class emails" : "Email class changes and quizzes", "outline", info.mail ? "mail-off" : "mail-on") : ""}
  <div class="row wrap">${button("notices", "", "View all updates", "text", "all")}${info.hidden ? button("noticePref", "", "Restore hidden (" + info.hidden + ")", "text", "restore") : ""}</div>`
      : ""
  }</div>`;
@@ -1077,7 +1095,8 @@ function classNotes(day, i) {
     .filter((n) => n.links.some((x) => x.day === day && x.index === i))
     .sort(
       (a, b) =>
-        Number(b.kind === "Class change") - Number(a.kind === "Class change"),
+        ["Topic", "Prepare", "Quiz", "Class change"].indexOf(b.kind) -
+        ["Topic", "Prepare", "Quiz", "Class change"].indexOf(a.kind),
     );
 }
 function badge(notes) {
@@ -1350,7 +1369,7 @@ function taskForm(t, day = selected, time = "09:00") {
   );
 }
 const downloadURL =
-  "https://github.com/Daniel-Chen-The-Creator/Nortivation/archive/refs/heads/main.zip";
+  "https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest";
 function schoolStatus() {
   const d = s.developer;
   const rows = Object.values(s.tasks).filter((t) => t.source === "Canvas");
@@ -1466,11 +1485,12 @@ function settings() {
   modal(
     "Settings",
     `<div class="settings"><label>Campus time zone<select id="zone">${zones.map((z) => `<option ${z === s.zone ? "selected" : ""}>${z}</option>`).join("")}</select></label>
+ ${assistant.updateSummary(s.software)}
  ${reminderSettings()}
  ${schoolStatus()}
  ${!s.canvas ? `<section><b>Private calendar feed</b><p>In Quercus, open Calendar → Calendar Feed. Paste your private .ics link below. Dated items only. Keep this link secret.</p>${s.customFeed ? button("removeFeed", "", "Remove feed", "outline") : `<form id="feedForm"><input type="password" name="url" required maxlength="4096" aria-label="Calendar link" autocomplete="off" placeholder="${esc(s.canvasHost)}/…ics"><button class="outline">Connect calendar feed</button></form>`}</section>` : ""}
  <section><b>ChatGPT via Codex</b><p>${s.codex ? "CLI found. Use codex login in your terminal to sign in with ChatGPT." : "Install @openai/codex and run codex login, or copy the prompt from AI planner."}</p></section>
- <section><b>Share Nortivation</b><p>Send a friend the public app. Their download starts with an empty planner. Your data stays on this computer.</p><div class="row wrap">${button("share", "", "Copy download link", "outline")}${link(downloadURL, "Download ZIP")}</div></section>
+ <section><b>Share Nortivation</b><p>Send a friend the public app. Their download starts with an empty planner. Your data stays on this computer.</p><div class="row wrap">${button("share", "", "Copy download link", "outline")}${link(downloadURL, "Mac &amp; Windows downloads")}${link("https://github.com/Daniel-Chen-The-Creator/Nortivation/archive/refs/heads/main.zip", "Source ZIP")}</div></section>
  <section><b>Timetable & data</b><p>Local storage · one active term. Save a calendar snapshot before replacing your timetable.</p><div class="row wrap">${button("edit", "edit", "Edit classes", "outline")}${button("import", "upload", "Import", "outline")}${button("ics", "download", "Export .ics", "outline")}</div></section></div>`,
   );
 }
@@ -1754,7 +1774,7 @@ const $$ = (q) => Array.from(document.querySelectorAll(q));
 function alerts() {
   modal(
     "Notifications",
-    `<div class="row between">${button("settings", "settings", "Settings", "text")}${button("read", "check", "Mark all read", "text")}</div>${s.alerts.map((a) => `<div class="notice"><b class="${a.read ? "" : "violet"}">${esc(a.kind)}</b><p>${esc(a.course)} · ${esc(a.title)}</p><small>${local(a.at).replace("T", " ")}${a.due ? (a.task === "quercus-access" ? " · Expires " : " · Due ") + local(a.due).replace("T", " ") : ""}</small></div>`).join("") || "<p>New items, date changes and 72-hour reminders appear here.</p>"}`,
+    `<div class="row between">${button("settings", "settings", "Settings", "text")}${button("read", "check", "Mark all read", "text")}</div>${s.alerts.map((a) => `<div class="notice"><b class="${a.read ? "" : "violet"}">${esc(a.kind)}</b><p>${esc(a.course)} · ${esc(a.title)}</p><small>${local(a.at).replace("T", " ")}${a.due ? (a.task === "quercus-access" ? " · Expires " : " · Due ") + local(a.due).replace("T", " ") : ""}</small>${a.courseNotice && notices().some((n) => n.id === a.courseNotice) ? button("notice", "", "Check original notice", "text", a.courseNotice) : ""}</div>`).join("") || "<p>New items, date changes and 72-hour reminders appear here.</p>"}`,
   );
 }
 function study() {
@@ -1785,6 +1805,7 @@ function promptText() {
 async function act(b) {
   const { act: a, id } = b.dataset,
     t = s.tasks[id];
+  if (a.startsWith("brief-")) return assistant.act(a.slice(6), id);
   if (["calendar", "tasks", "plan"].includes(a)) {
     view = a;
     render();
@@ -2013,14 +2034,7 @@ async function act(b) {
     dialog.close();
     return toast("Hidden. Restore hidden notes in Settings.");
   }
-  if (a === "meeting") {
-    const m = s.term.meetings[id];
-    const notes = classNotes(b.dataset.date, Number(id));
-    return modal(
-      m.code,
-      `<h3>${esc(m.section)}</h3><p>${days[m.day]} · ${m.start} – ${m.end}</p><p>${esc(m.room)} · ${["", "Weekly", "Weeks 1, 3…", "Weeks 2, 4…"][m.repeat]}</p>${notes.length ? "<h3>Course updates</h3>" + notes.map(noticeRow).join("") : ""}<div class="row wrap">${s.courses.some((c) => c.name === m.code) ? button("goAssignment", "plus", "Add assignment", "primary", m.code) : ""}${button("editOne", "edit", "Edit timetable", "outline", id)}</div>`,
-    );
-  }
+  if (a === "meeting") return assistant.open(b.dataset.date, Number(id));
   if (a === "editOne") return editor(null, Number(id));
   if (a === "day") {
     selected = id;

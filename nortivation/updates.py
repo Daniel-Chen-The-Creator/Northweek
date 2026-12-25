@@ -31,15 +31,15 @@ SESSION = r"(?:practicals?|tutorials?|lectures?|labs?|laborator(?:y|ies)|classes
 SECTION = re.compile(rf"\b({SESSION})(?:\s*[-#]?\s*(\d{{3,4}}))?\b", re.I)
 CHANGE = re.compile(
     rf"\b(?:no|without)\s+(?:(?:a|any|more|in[- ]person|scheduled|live|regular|online)\s+){{0,3}}{SESSION}(?:\s*[-#]?\s*\d{{3,4}})?\b(?=\s*(?:[.!?,:;()/–—-]|$|this\b|next\b|on\b|in\b|for\b|during\b|today\b|tomorrow\b|will\b|sessions?\b|meetings?\b|scheduled\b|week\b|and\b|or\b|{MON}\b|{DAY.pattern}))"
-    r"|\b(?:cancel(?:led|ed|lation|lations)|called off|rescheduled|postponed|moved (?:to|online)|will not (?:be held|meet|run|take place)|won't (?:meet|run|be held)|not meeting)\b",
+    r"|\b(?:cancel(?:led|ed|lation|lations)|called off|rescheduled|postponed|moved(?: (?:to|online|from))?|(?:room|location|venue|time|classroom) (?:change(?:d)?|update|switch|has changed|will change|is now)|new (?:room|time|location|classroom|venue)|(?:now|will|instead) (?:start|meet|begin)(?:s)? at|relocated|will not (?:be held|meet|run|take place)|won't (?:meet|run|be held)|not meeting)\b",
     re.I,
 )
 UNCERTAIN = re.compile(
-    r"\b(?:if|unless|possibly|might|may be|could|tentative|not (?:be |been )?cancel(?:led|ed)|not (?:be |been )?postponed|reinstated|except|instead|as usual|still (?:on|meeting)|no change|correction|only|some sections|ignore)\b|\?",
+    r"\b(?:if|unless|possibly|might|may be|could|tentative|not (?:be |been |being )?cancel(?:led|ed)|not (?:be |been |being )?postponed|no (?:room|time|location) change|reinstated|except|instead|as usual|still (?:on|meeting)|no change|correction|only|some sections|ignore)\b|\?",
     re.I,
 )
 PREP = re.compile(
-    r"\b(?:bring|read|reading[s]?|pre[- ]?lab|prepare|preparation|submit|hand in|turn in|complete|finish|review|watch|practice|do|due|homework|worksheet|problem set|quiz|to[- ]?do|required)\b",
+    r"\b(?:bring|read|reading[s]?|pre[- ]?lab|prepare|preparation|submit|hand in|turn in|complete|finish|review|watch|practice|do|due|homework|worksheet|problem set|quiz(?:zes)?|to[- ]?do|required)\b",
     re.I,
 )
 TOPIC = re.compile(
@@ -461,6 +461,16 @@ def interpret(doc, term, zone):
         ):
             continue
         kind = "Class change" if change else "Prepare" if prepare else "Topic"
+        if (
+            kind == "Prepare"
+            and re.search(r"\bquiz(?:zes)?\b", snippet, re.I)
+            and not re.search(
+                r"\b(?:no|not|cancel\w*|practice|review|feedback|solutions?|answers?|grades?|results?|marks?)\b",
+                snippet,
+                re.I,
+            )
+        ):
+            kind = "Quiz"
         time_text = snippet if has_time(snippet) else context
         typed = sections(snippet) or sections(context) or sections(title)
         if (
@@ -507,7 +517,18 @@ def interpret(doc, term, zone):
         unsure = (
             ambiguous
             or bool(UNCERTAIN.search(snippet))
-            or (change and (not typed or len(typed) > 1))
+            or (
+                change
+                and (
+                    not typed
+                    or len(typed) > 1
+                    or re.search(
+                        r"\b(?:not|never|no longer)\s+(?:being |been |be )?(?:moved|rescheduled|changed|relocated)\b",
+                        snippet,
+                        re.I,
+                    )
+                )
+            )
         )
         if (
             source == "Page"
@@ -742,7 +763,69 @@ def enabled(s):
     )
 
 
+def disable_mail(s):
+    s.pop("courseMail", None)
+    s["pending"] = [a for a in s.get("pending", []) if not a.get("courseNotice")]
+
+
+def new_notices(s, old, entry, today):
+    """Use a complete first read as a baseline. Warn only about specific upcoming meetings."""
+    if (
+        not old.get("checked")
+        or entry.get("error")
+        or old.get("clipped")
+        or entry.get("clipped")
+    ):
+        return
+    previous = {x["id"] for x in old.get("items", [])}
+    hidden = set(s.get("hiddenNotices", []))
+    for item in entry["items"]:
+        if (
+            item["kind"] not in ("Class change", "Quiz")
+            or item["review"]
+            or item["id"] in previous | hidden
+        ):
+            continue
+        dates = sorted(
+            {ref["day"] for ref in item["links"] if ref["day"] >= today.isoformat()}
+        )
+        if not dates:
+            continue
+        stamp = int(time.time())
+        key = "course-" + conn.fingerprint(
+            str(
+                (
+                    entry["offering"]["id"],
+                    item["kind"],
+                    item["links"],
+                    clean(item["excerpt"]).casefold(),
+                )
+            )
+        )
+        if key in s["sent"]:
+            continue
+        s["sent"][key] = stamp
+        label = ", ".join(dates[:4])
+        alert = dict(
+            key=key,
+            task=key,
+            courseNotice=item["id"],
+            course=item["course"],
+            title=label + " · " + item["excerpt"][:220],
+            kind=item["kind"] + " · verify",
+            at=stamp,
+            read=False,
+            due=None,
+        )
+        s["alerts"].insert(0, alert)
+        del s["alerts"][150:]
+        if s.get("courseMail") and ("gmail" in s["auth"] or "apple" in s["auth"]):
+            s["pending"].append(alert)
+
+
 def reset(s):
+    s["alerts"] = [a for a in s.get("alerts", []) if not a.get("courseNotice")]
+    s["pending"] = [a for a in s.get("pending", []) if not a.get("courseNotice")]
     for k in ("courseNotices", "hiddenNotices"):
         s.pop(k, None)
     s["noticeGeneration"] = s.get("noticeGeneration", 0) + 1
@@ -837,6 +920,7 @@ def scan(force=False, stop=None):
                         ):
                             return
                         current.setdefault("courseNotices", {})[slot] = entry
+                        new_notices(current, old, entry, today)
                         if retry:
                             current["noticeRetry"] = retry
                             return
@@ -884,6 +968,7 @@ def public(s):
             )
     return dict(
         allowed=allowed,
+        mail=bool(s.get("courseMail")),
         courseIds=list(roster),
         on=enabled(s),
         checked=last,

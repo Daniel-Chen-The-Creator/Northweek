@@ -170,7 +170,20 @@ def reminders(s, now=None):
             notify(s, t, "Due within 72 hours", now)
 
     # Drop stale, completed and superseded mail before sending or retrying.
+    visible = set()
+    if s.get("courseMail") and any(a.get("courseNotice") for a in s["pending"]):
+        from . import updates
+
+        today = datetime.fromtimestamp(now, ZoneInfo(s["zone"])).date().isoformat()
+        visible = {
+            n["id"]
+            for n in (updates.public(s) or {}).get("markers", [])
+            if not n["review"] and any(ref["day"] >= today for ref in n["links"])
+        }
+
     def active(a):
+        if a.get("courseNotice"):
+            return a["courseNotice"] in visible and now - a["at"] < 86400
         if a["task"] == "quercus-access":
             return notice and a["due"] == notice[0]["due"] and a["kind"] == notice[1]
         t = s["tasks"].get(a["task"])
@@ -197,6 +210,8 @@ def digest(items, zone):
         )
         if a.get("task") == "quercus-access":
             when = "Access expiry · " + when
+        if a.get("courseNotice"):
+            when = "Check the original on Canvas before changing your plans."
         lines.append(f"{a['kind']} · {a['course']}\n{a['title']}\n{when}")
     return "\n\n".join(lines)
 
