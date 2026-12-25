@@ -9,7 +9,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 HOST, PORT = "127.0.0.1", 8765
 URL = f"http://{HOST}:{PORT}"
 
@@ -103,7 +103,7 @@ def serve(sock, probe):
             and not os.getenv("DISPLAY")
         ):
             # Headless Linux is only a local check of the frozen server.
-            (probe / "ready").touch()
+            (probe / "ready").write_text("v" + VERSION, encoding="ascii")
             while worker.is_alive() and not (probe / "stop").exists():
                 time.sleep(0.1)
         else:
@@ -116,6 +116,8 @@ def serve(sock, probe):
 def controller(worker, probe):
     import tkinter as tk
     from tkinter import ttk
+
+    from nortivation import releases
 
     root = tk.Tk()
     root.title("Nortivation")
@@ -178,22 +180,36 @@ def controller(worker, probe):
     ttk.Button(
         controls, text="Open planner", command=open_planner, default="active"
     ).pack(side="left")
-    ttk.Button(controls, text="Quit", command=root.destroy).pack(side="right")
-    root.protocol("WM_DELETE_WINDOW", root.destroy)
+
+    def quit_planner():
+        if releases.public()["status"] not in ("downloading", "installing"):
+            root.destroy()
+        else:
+            root.title("Nortivation · Please wait for the update")
+
+    ttk.Button(controls, text="Quit", command=quit_planner).pack(side="right")
+    root.protocol("WM_DELETE_WINDOW", quit_planner)
     root.bind("<Return>", lambda _: open_planner())
     if sys.platform == "darwin":
-        root.createcommand("tk::mac::Quit", root.destroy)
+        root.createcommand("tk::mac::Quit", quit_planner)
         root.createcommand("tk::mac::ReopenApplication", root.deiconify)
 
     def poll():
-        if not worker.is_alive() or (probe and (probe / "stop").exists()):
+        if (
+            releases.shutdown.is_set()
+            or not worker.is_alive()
+            or (probe and (probe / "stop").exists())
+        ):
             root.destroy()
         else:
             root.after(200, poll)
 
     if probe:
-        root.after_idle(lambda: (probe / "ready").touch())
+        root.after_idle(
+            lambda: (probe / "ready").write_text("v" + VERSION, encoding="ascii")
+        )
     else:
+        releases.configure()
         root.after(100, open_planner)
     root.after(200, poll)
     root.mainloop()
@@ -214,6 +230,11 @@ def main():
         if not (probe / "isolated-test").is_file():
             return 2
     try:
+        from nortivation import releases
+
+        if sys.argv[1:2] == ["--finish-update"]:
+            releases.finish(*sys.argv[2:])
+            return 0
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             if os.name == "nt":
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -231,6 +252,10 @@ def main():
                     f"Another program is using port {PORT}. Close it and reopen Nortivation."
                 ) from None
             serve(sock, probe)
+        if releases.shutdown.is_set():
+            from nortivation.store import HOME
+
+            releases.handoff(HOME)
     except Exception as exc:
         if probe:
             (probe / "error").write_text(
