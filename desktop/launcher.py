@@ -59,9 +59,13 @@ def serve(sock, probe):
     # A ZIP user may have configured a special campus or a feed in the project.
     # Do not let a first desktop launch silently clear their cached assignments.
     with db() as state:
-        if (state["baseline"] and state["baseline"] != conn.source_id(state)) or state[
-            "auth"
-        ].get("canvas", {}).get("host", conn.CANVAS) != conn.CANVAS:
+        saved_feed = state.get("calendarUrl")
+        saved_host = state["auth"].get("canvas", {}).get("host", conn.CANVAS)
+        if (
+            (state["baseline"] and state["baseline"] != conn.source_id(state))
+            or saved_host != conn.CANVAS
+            or (saved_feed and not saved_feed.startswith(conn.CANVAS + "/"))
+        ):
             raise ValueError(
                 "Your previous planner used a different school or feed. "
                 "Copy your personal configuration to ~/.nortivation/.env "
