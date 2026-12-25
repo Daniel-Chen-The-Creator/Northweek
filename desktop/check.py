@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -82,6 +83,9 @@ def preview():
     data.pop("warnings")
     data.update(name="Sample", start="2028-01-03", end="2028-02-14")
     request("/api/term", data)
+    details = request("/api/brief", {"day": "2028-01-03", "index": 0})
+    assert details["meeting"]["start"] == "10:00"
+    assert "ABC101" in request("/api/brief/pdf", buffer.getvalue())["text"]
     assert b"VEVENT" in request("/api/export", json_response=False)
 
 
@@ -144,6 +148,8 @@ def check(path, home):
             "/styles.css",
             "/app.js",
             "/icons.js",
+            "/brief.js",
+            "/brief.css",
             "/mark.svg",
             "/inter.woff2",
             "/ridge.svg",
@@ -180,4 +186,19 @@ if __name__ == "__main__":
         home = root / "Test Profile"
         with installed(root) as exe:
             check(exe, home)
+            sys.path.insert(0, str(ROOT))
+            from desktop.launcher import VERSION
+            from nortivation import releases
+
+            assert VERSION == releases.VERSION
+            releases.backup(home)
+            assert list((home / "backups").glob("*.sqlite3"))
+            if sys.platform in ("darwin", "win32"):
+                job = root / "Update"
+                job.mkdir()
+                shutil.copy2(RELEASE / releases.asset_name(), job)
+                bundle = exe.parents[2 if releases.MAC else 0]
+                releases.swap(job, bundle, "v" + VERSION)
+                assert releases.binary(job / "previous").is_file()
+                check(exe, root / "After upgrade")
         assert (home / "planner.sqlite3").is_file()
