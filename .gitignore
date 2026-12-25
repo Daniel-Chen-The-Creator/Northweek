@@ -25,3 +25,11 @@ token*.json
 .nortivation/
 .northweek/
 data/
+
+# Desktop build outputs
+/build/
+/dist/
+/release/
+*.dmg
+*.exe
+*.spec
