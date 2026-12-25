@@ -31,15 +31,15 @@ SESSION = r"(?:practicals?|tutorials?|lectures?|labs?|laborator(?:y|ies)|classes
 SECTION = re.compile(rf"\b({SESSION})(?:\s*[-#]?\s*(\d{{3,4}}))?\b", re.I)
 CHANGE = re.compile(
     rf"\b(?:no|without)\s+(?:(?:a|any|more|in[- ]person|scheduled|live|regular|online)\s+){{0,3}}{SESSION}(?:\s*[-#]?\s*\d{{3,4}})?\b(?=\s*(?:[.!?,:;()/–—-]|$|this\b|next\b|on\b|in\b|for\b|during\b|today\b|tomorrow\b|will\b|sessions?\b|meetings?\b|scheduled\b|week\b|and\b|or\b|{MON}\b|{DAY.pattern}))"
-    r"|\b(?:cancel(?:led|ed|lation|lations)|called off|rescheduled|postponed|moved (?:to|online|from)|(?:room|location|venue|time|classroom) (?:change(?:d)?|update|switch|has changed|will change|is now)|new (?:room|time|location|classroom|venue)|(?:now|will|instead) (?:start|meet|begin)(?:s)? at|relocated|will not (?:be held|meet|run|take place)|won't (?:meet|run|be held)|not meeting)\b",
+    r"|\b(?:cancel(?:led|ed|lation|lations)|called off|rescheduled|postponed|moved(?: (?:to|online|from))?|(?:room|location|venue|time|classroom) (?:change(?:d)?|update|switch|has changed|will change|is now)|new (?:room|time|location|classroom|venue)|(?:now|will|instead) (?:start|meet|begin)(?:s)? at|relocated|will not (?:be held|meet|run|take place)|won't (?:meet|run|be held)|not meeting)\b",
     re.I,
 )
 UNCERTAIN = re.compile(
-    r"\b(?:if|unless|possibly|might|may be|could|tentative|not (?:be |been )?cancel(?:led|ed)|not (?:be |been )?postponed|reinstated|except|instead|as usual|still (?:on|meeting)|no change|correction|only|some sections|ignore)\b|\?",
+    r"\b(?:if|unless|possibly|might|may be|could|tentative|not (?:be |been |being )?cancel(?:led|ed)|not (?:be |been |being )?postponed|no (?:room|time|location) change|reinstated|except|instead|as usual|still (?:on|meeting)|no change|correction|only|some sections|ignore)\b|\?",
     re.I,
 )
 PREP = re.compile(
-    r"\b(?:bring|read|reading[s]?|pre[- ]?lab|prepare|preparation|submit|hand in|turn in|complete|finish|review|watch|practice|do|due|homework|worksheet|problem set|quiz|to[- ]?do|required)\b",
+    r"\b(?:bring|read|reading[s]?|pre[- ]?lab|prepare|preparation|submit|hand in|turn in|complete|finish|review|watch|practice|do|due|homework|worksheet|problem set|quiz(?:zes)?|to[- ]?do|required)\b",
     re.I,
 )
 TOPIC = re.compile(
