@@ -1,0 +1,5 @@
+-r ../requirements-dev.txt
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pillow>=11,<14
+resvg-py==0.6.0
