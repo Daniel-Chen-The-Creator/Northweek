@@ -1,12 +1,29 @@
 # Nortivation
 
-**[Download Nortivation ZIP](https://github.com/Daniel-Chen-The-Creator/Nortivation/archive/refs/heads/main.zip)** · [中文指南](README.zh-CN.md)
+**[Install Nortivation for Mac or Windows](https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest)** · [Source ZIP](https://github.com/Daniel-Chen-The-Creator/Nortivation/archive/refs/heads/main.zip) · [中文指南](README.zh-CN.md)
 
 A personal, local-first student planner for Canadian campuses. Import a weekly ACORN timetable, see classes Monday through Sunday, and track coursework from Quercus or another Canvas installation.
 
 Nortivation runs on one trusted computer with one student profile and one active term. It includes an English web interface, week and agenda views, a deadline strip, local checklists, a task stopwatch with editable study history, calendar export and optional study planning. No hosted backend, analytics, account or JavaScript build step is required for the core planner.
 
-## Quick start
+## Install the desktop app
+
+Python and the runtime libraries are included. No Terminal, Git or VS Code is required to run the installed app. Choose one file from [Releases](https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest).
+
+| Your computer | Installer | Install |
+| --- | --- | --- |
+| Mac with an Apple M-series chip | [Apple Silicon DMG](https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest/download/Nortivation-macOS-Apple-Silicon.dmg) | Open the disk image and drag Nortivation to Applications. |
+| Mac with an Intel processor | [Intel DMG](https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest/download/Nortivation-macOS-Intel.dmg) | Open the disk image and drag Nortivation to Applications. |
+| Windows x64 | [Windows Setup EXE](https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest/download/Nortivation-Windows-x64-Setup.exe) | Run Setup for your user account. Open Nortivation from Start. |
+
+On Mac, check **Apple menu → About This Mac** for the chip. These builds have no Apple Developer ID notarization or Windows publisher certificate. Your system may warn or block the app. Check the release and its SHA256SUMS.txt before installing. You can also use the source instructions below.
+
+1. Quit any previous Nortivation server, including the optional Mac login job, before switching versions. The app uses the same local profile as the original launcher. If you used a project-specific `.env`, review its settings and put your private copy in `~/.nortivation/.env` before opening the desktop app. Never distribute that file.
+2. Open **Nortivation**. It opens [your planner](http://127.0.0.1:8765) in the default browser. Choose **Upload PDF** or **Add task**. Google, Canvas and Codex are optional and have their own setup.
+3. Minimize the control window to keep reminders on while the computer is awake. **Open planner** restores the page. **Quit** or closing the control window stops the local service. Closing the browser tab alone keeps it running.
+4. To uninstall, quit the app. Remove the Mac app from Applications or uninstall Nortivation in Windows Settings. Your local profile stays on your computer.
+
+## Run from the source ZIP
 
 Use Python 3.11–3.13 and a current browser. Extract the project to a private, stable folder. Double-click `start.cmd` on Windows or `Nortivation.command` on macOS if your copy is executable. If your Mac cannot open the launcher, open Terminal, type `cd ` with a space, drag the extracted folder into Terminal, press Return, then type `sh start.sh`. First launch requires internet access to install Python packages. The browser opens when the local server is ready in an interactive terminal. Use the commands below to start it from the project folder.
 
@@ -187,3 +204,17 @@ Tests use a synthetic PDF, a temporary database and mock integrations. No live a
 | `nortivation/web/` | Browser interface, icons, vector illustration and self-hosted font |
 
 MIT for original code. Inter is included under the [SIL Open Font License](nortivation/web/Inter-LICENSE.txt). Nortivation is an independent project without university or vendor affiliation.
+
+## Build and verify the installers
+
+Use Python 3.12 with Tk in a clean virtual environment on each target architecture. Windows also needs Inno Setup 6. macOS uses the system disk image and signing tools. Run these commands from the project root.
+
+```sh
+python -m pip install -r desktop/requirements.txt
+python desktop/build.py
+python desktop/check.py
+```
+
+The build writes to `dist/` and `release/`. Run the installer test only on a disposable machine or CI runner. It actually installs and uninstalls the Windows package. On Mac it mounts the DMG, copies the app, ejects the image and checks the copy. It uses a temporary test profile and synthetic PDF. On Linux these commands only test the frozen local server.
+
+For a release, update the version in `desktop/launcher.py` and `.github/workflows/desktop.yml` together. Use **Actions → Desktop installers → Run workflow** on main. Publishing is off by default. A release requires an explicit publish selection and three passing native builds.
