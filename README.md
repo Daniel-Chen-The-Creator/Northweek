@@ -23,6 +23,21 @@ On Mac, check **Apple menu → About This Mac** for the chip. These builds have 
 3. Minimize the control window to keep reminders on while the computer is awake. **Open planner** restores the page. **Quit** or closing the control window stops the local service. Closing the browser tab alone keeps it running.
 4. To uninstall, quit the app. Remove the Mac app from Applications or uninstall Nortivation in Windows Settings. Your local profile stays on your computer.
 
+## Upgrade and check for updates
+
+If you have v0.10.0, quit it and install v0.11.0 once using the table above. Back up your private profile before manually replacing the app. Future desktop versions check the public GitHub release on startup and every 12 hours. Open **Settings → Desktop updates** to check now. Review the release notes, save your work, pause your timer and select **Install and restart** to approve that version. No update is installed without your confirmation.
+
+Use a writable Applications folder on macOS or the default per-user Windows installation. For read-only, customized or unsupported locations, follow **All releases** to install manually. The source ZIP does not self-update.
+
+Before an in-app upgrade, Nortivation verifies the platform download against the GitHub asset digest and SHA256SUMS.txt. It stops the server, creates a private SQLite snapshot in the profile's `backups` directory, then tests the new app with a disposable profile. If installation or this startup test fails it attempts to restore the previous app. Interruptions such as power loss may require manual recovery. Keep the profile, backups and previous bundle until you have verified your data.
+
+## Using a class card
+
+1. Select a class in **Week** or **Agenda**. The card shows this occurrence's time and original room, matching course notices and up to six open deadlines from that date through the following 14 days. Open the source before acting on a move, cancellation or quiz. Uncertain dates and sections remain in **Course updates → Check**.
+2. Open **Add notes or analyze course material**. Write and save notes locally. **Use class notices** adds matched excerpts. **Get syllabus** requests available syllabus text for your matching Canvas course. **Add PDF** reads up to 40 pages of selectable text locally from a file up to 6 MB. Check the suggested week and edit down to the relevant text. You can paste an outline or a weekly reading list.
+3. **Preview AI request** shows the outgoing text, class date and week. Remove personal and restricted material. **Send to Codex** requires a separate [Codex CLI](https://developers.openai.com/codex/cli/) installation and `codex login` with ChatGPT. Or use **Copy request** and enter your notes manually. Verify every quote and date before **Append to notes → Save notes**. AI is optional. It cannot cancel a class or send an alert.
+4. For email, connect Gmail or Apple Mail, enable course markers, then select **Settings → Quercus / Canvas → Email class changes and quizzes**. The first successful scan establishes the baseline. Newly matched upcoming changes or quizzes go to the bell and optionally to that mailbox. Keep the app running and your computer awake. Changes to an existing task's deadline are handled separately.
+
 ## Run from the source ZIP
 
 Use Python 3.11–3.13 and a current browser. Extract the project to a private, stable folder. Double-click `start.cmd` on Windows or `Nortivation.command` on macOS if your copy is executable. If your Mac cannot open the launcher, open Terminal, type `cd ` with a space, drag the extracted folder into Terminal, press Return, then type `sh start.sh`. First launch requires internet access to install Python packages. The browser opens when the local server is ready in an interactive terminal. Use the commands below to start it from the project folder.
@@ -116,7 +131,7 @@ Open a synced task to see the submission state reported by Canvas. Missing data 
 
 1. Save the timetable for the current term with the correct dates, sections and alternating weeks. With an eligible Canvas API connection, open **Settings → Quercus / Canvas → Sync now**. This also requests a background check of course material. A calendar feed alone cannot supply these notes.
 2. On **Weekly calendar**, open **Course updates** or select a marked class in **Week** or **Agenda**. **Change** suggests a schedule change. **Topic** shows class content. **Prepare** highlights actions such as bringing a lab kit. General announcements appear on their posting date. A dated note without a matching class can appear in the **Notes** row.
-3. Open **All** for other weeks or **Check** for uncertain or saved results. Use **Open original on Canvas** to confirm the date and section before skipping a class. Edit the suggested text and choose **Add to weekly to-do** if you want a local goal. The original timetable, generated study blocks, exports and email reminders stay unchanged by markers.
+3. Open **All** for other weeks or **Check** for uncertain or saved results. Use **Open original on Canvas** to confirm the date and section before skipping a class. Edit the suggested text and choose **Add to weekly to-do** if you want a local goal. The original timetable, generated study blocks and exports stay unchanged by markers. Class emails are a separate opt-in.
 4. Use **Hide note** to dismiss a result. In Settings you can restore hidden notes, see unavailable sources or turn off markers while keeping assignment sync. Replacing the timetable or changing the campus zone clears the note cache and hidden list for a fresh match.
 
 Nortivation checks visible [announcements](https://developerdocs.instructure.com/services/canvas/resources/announcements) from the past 28 days on the normal sync cycle. [Module](https://developerdocs.instructure.com/services/canvas/resources/modules) and item titles and [page](https://developerdocs.instructure.com/services/canvas/resources/pages) text refresh about every 15 minutes by default. Rate limits, permissions, sleep and network problems can delay or prevent checks. Saved copies lose their class badges until refreshed. Successful checks replace the corresponding results, including edits and removals. Each course source is limited to 350 documents and 120 notes per scan. Long documents and complex tables may be incomplete.
@@ -225,4 +240,4 @@ python desktop/check.py
 
 The build writes to `dist/` and `release/`. Run the installer test only on a disposable machine or CI runner. It actually installs and uninstalls the Windows package. On Mac it mounts the DMG, copies the app, ejects the image and checks the copy. It uses a temporary test profile and synthetic PDF. On Linux these commands only test the frozen local server.
 
-For a release, update the version in `desktop/launcher.py` and `.github/workflows/desktop.yml` together. Use **Actions → Desktop installers → Run workflow** on main. Publishing is off by default. A release requires an explicit publish selection and three passing native builds.
+For a release, update the version in `desktop/launcher.py`, `nortivation/releases.py` and `.github/workflows/desktop.yml` together. Use **Actions → Desktop installers → Run workflow** on main. Publishing is off by default. A release requires an explicit publish selection and three passing native builds.
