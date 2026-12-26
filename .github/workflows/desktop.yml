@@ -1,47 +1,127 @@
 name: Desktop installers
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish verified installers from main to GitHub Releases'
+        type: boolean
+        required: true
+        default: false
 
+# One-time promotion of three previously tested v0.12.0 assets.
+# Do not run code from the artifacts or the source branch.
 permissions:
   contents: read
+  actions: read
 
 env:
   VERSION: '0.12.0'
-  PYTHONUTF8: '1'
+  TARGET: 'e26372fb9326ed9b27a97614801a423666dc4f8d'
+  TESTED: '508bc0d3de805327e8f7e9069b88e04014269af5'
+  SOURCE_RUN: '51885853156'
 
 jobs:
-  native:
-    name: Install and test · macOS-Apple-Silicon
-    if: github.ref == 'refs/heads/verified-v012' && github.repository == 'Daniel-Chen-The-Creator/Nortivation' && github.actor == github.repository_owner
-    runs-on: macos-15
-    timeout-minutes: 25
+  promote:
+    name: Verify the exact main tree and publish tested v0.12.0 installers
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/verified-v012' && github.repository == 'Daniel-Chen-The-Creator/Nortivation' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: '508bc0d3de805327e8f7e9069b88e04014269af5'
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-          architecture: arm64
-      - name: Verify exact candidate and native CPU
+      - name: Require the approved merge, identical files and all three successful native tests
+        shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = "508bc0d3de805327e8f7e9069b88e04014269af5"
-          test "$(uname -m)" = arm64
-      - name: Install build tools
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$TARGET"
+          gh api "$api/pulls/13" > pr.json
+          jq -e '.merged and .base.ref == "main" and .merge_commit_sha == env.TARGET and .head.sha == env.TESTED and .head.repo.full_name == env.GITHUB_REPOSITORY' pr.json
+          main_tree="$(gh api "$api/git/commits/$TARGET" --jq .tree.sha)"
+          test -n "$main_tree"
+          test "$main_tree" = "$(gh api "$api/git/commits/$TESTED" --jq .tree.sha)"
+          gh api "$api/actions/runs/$SOURCE_RUN" > run.json
+          jq -e '.conclusion == "success" and .event == "pull_request" and .head_sha == env.TESTED and .head_repository.full_name == env.GITHUB_REPOSITORY and .path == ".github/workflows/desktop.yml" and .run_attempt == 1' run.json
+          gh api "$api/actions/runs/$SOURCE_RUN/jobs" > jobs.json
+          for platform in macOS-Apple-Silicon macOS-Intel Windows-x64-Setup; do
+            jq -e --arg name "Install and test · $platform" 'any(.jobs[]; .name == $name and .conclusion == "success" and any(.steps[]; .name == "Install, start without Python on PATH, test, restart and clean up" and .conclusion == "success") and any(.steps[]; .name == "Run offline application tests" and .conclusion == "success"))' jobs.json
+          done
+          echo "All three native jobs passed. Main and tested files share tree $main_tree."
+      - name: Verify the exact three artifact IDs, archive digests and filenames
+        shell: bash
         run: |
-          python -m pip install --disable-pip-version-check -r desktop/requirements.txt
-          python -c "import os, tkinter, sys; from desktop.launcher import VERSION; assert VERSION == os.environ['VERSION']; print(sys.version, tkinter.TkVersion)"
-      - name: Build native installer
-        run: python desktop/build.py
-      - name: Install, start without Python on PATH, test, restart and clean up
-        run: python desktop/check.py
-      - name: Run offline application tests
-        run: python -m unittest discover -s tests
-      - uses: actions/upload-artifact@v6
-        with:
-          name: verified-macOS-Apple-Silicon
-          path: release/Nortivation-macOS-Apple-Silicon.dmg
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
+          set -euo pipefail
+          mkdir release
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, zipfile
+          files = [
+              (17887818660, "macOS-Apple-Silicon", ".dmg", "e974c1b3cf7b14776a6c171cba8447ff54d0dfdc2149404dcedca29e24a4eda1"),
+              (17888440194, "macOS-Intel", ".dmg", "cd811d6c8006e3f2afc954359b668360257a82011a87d2519f21138039098011"),
+              (17887673002, "Windows-x64-Setup", ".exe", "be1ab2215f193fdcf5da904abd4ff6c5a620a40001911467a1c1eb007c6fe1a6"),
+          ]
+          for ident, platform, extension, digest in files:
+              path = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/artifacts/{ident}"
+              info = json.loads(subprocess.check_output(["gh","api",path]))
+              if (info["expired"] or info["name"] != "verified-"+platform
+                  or str(info["workflow_run"]["id"]) != os.environ["SOURCE_RUN"]
+                  or info["digest"] != "sha256:"+digest):
+                  raise SystemExit("Unexpected artifact metadata")
+              with open("candidate.zip","wb") as out:
+                  subprocess.run(["gh","api",path+"/zip"],stdout=out,check=True)
+              with open("candidate.zip","rb") as stream:
+                  if hashlib.file_digest(stream,"sha256").hexdigest() != digest:
+                      raise SystemExit("Artifact mismatch")
+              expected = "Nortivation-"+platform+extension
+              with zipfile.ZipFile("candidate.zip") as z:
+                  if z.namelist() != [expected] or not 1000000 < z.getinfo(expected).file_size < 240000000:
+                      raise SystemExit("Unexpected contents")
+                  pathlib.Path("release",expected).write_bytes(z.read(expected))
+              print("Verified", expected, digest)
+          PY
+      - name: Validate the three files and compute checksums
+        working-directory: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(Nortivation-macOS-Apple-Silicon.dmg Nortivation-macOS-Intel.dmg Nortivation-Windows-x64-Setup.exe)
+          for file in "${files[@]}"; do
+            test -f "$file" && test ! -L "$file" && test "$(stat -c '%s' "$file")" -gt 1000000 || exit 1
+          done
+          sha256sum "${files[@]}" | tee SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - name: Create a new version without replacing an existing release
+        if: inputs.publish
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## What's new
+
+          - Open AI planner for a suggested next task, study statistics, exam preparation and a grade forecast. These tools work locally.
+          - Connect an eligible ChatGPT plan separately from identity sign-in. Review text before asking about your week, making flashcards or extracting assessment dates. Direct access uses plan allowance or permitted credits. No developer key is bundled.
+          - In Autopilot, optionally review short excerpts from matching Canvas classes, adjust this week's future study blocks and receive daily or weekly summaries. Background AI is off by default. Check original sources before acting on suggestions.
+          - On v0.11.0, open desktop updates in Settings or use the installers below. Your existing planner data stays on your device.
+
+          ## Install Nortivation
+
+          Python and the planner dependencies are built in. Choose one installer below.
+
+          - **Mac with an Apple chip (M series)** — open the Apple Silicon DMG and drag Nortivation into Applications.
+          - **Mac with an Intel processor** — use the Intel DMG and drag Nortivation into Applications.
+          - **Windows x64** — run the Setup EXE, then open Nortivation from Start.
+
+          Quit the previous local server before opening the app. Your planner opens in your default browser. Minimize the small Nortivation window to keep reminders active. Choose Quit to stop. Account integrations are optional and require your own setup.
+
+          These community builds have no Apple Developer ID notarization or Windows publisher certificate. Your OS may warn or block launch. Check the source and SHA256SUMS.txt before installing. The source archives are intended for development.
+          NOTES
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$TARGET" \
+            --title "Nortivation v$VERSION · Desktop installers" --notes-file "$RUNNER_TEMP/notes.md" \
+            Nortivation-macOS-Apple-Silicon.dmg Nortivation-macOS-Intel.dmg \
+            Nortivation-Windows-x64-Setup.exe SHA256SUMS.txt
