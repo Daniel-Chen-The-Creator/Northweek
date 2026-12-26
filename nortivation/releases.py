@@ -17,7 +17,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 REPO = "Daniel-Chen-The-Creator/Nortivation"
 SITE = "https://github.com/" + REPO
 API = "https://api.github.com/repos/" + REPO + "/releases/latest"
