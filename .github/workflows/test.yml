@@ -18,3 +18,4 @@ jobs:
       - run: node --input-type=module --check < nortivation/web/app.js
       - run: node --input-type=module --check < nortivation/web/icons.js
       - run: node --input-type=module --check < nortivation/web/brief.js
+      - run: node --input-type=module --check < nortivation/web/coach.js
