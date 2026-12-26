@@ -19,13 +19,13 @@ Python and the runtime libraries are included. No Terminal, Git or VS Code is re
 On Mac, check **Apple menu → About This Mac** for the chip. These builds have no Apple Developer ID notarization or Windows publisher certificate. Your system may warn or block the app. Check the release and its SHA256SUMS.txt before installing. You can also use the source instructions below.
 
 1. Quit any previous Nortivation server, including the optional Mac login job, before switching versions. The app uses the same local profile as the original launcher. If you used a project-specific `.env`, review its settings and put your private copy in `~/.nortivation/.env` before opening the desktop app. Never distribute that file.
-2. Open **Nortivation**. It opens [your planner](http://127.0.0.1:8765) in the default browser. Choose **Upload PDF** or **Add task**. Google, Canvas and Codex are optional and have their own setup.
+2. Open **Nortivation**. It opens [your planner](http://127.0.0.1:8765) in the default browser. Choose **Upload PDF** or **Add task**. ChatGPT, Google and Canvas are optional. Open **AI planner** to see what to do next, even without a login.
 3. Minimize the control window to keep reminders on while the computer is awake. **Open planner** restores the page. **Quit** or closing the control window stops the local service. Closing the browser tab alone keeps it running.
 4. To uninstall, quit the app. Remove the Mac app from Applications or uninstall Nortivation in Windows Settings. Your local profile stays on your computer.
 
 ## Upgrade and check for updates
 
-If you have v0.10.0, quit it and install v0.11.0 once using the table above. Back up your private profile before manually replacing the app. Future desktop versions check the public GitHub release on startup and every 12 hours. Open **Settings → Desktop updates** to check now. Review the release notes, save your work, pause your timer and select **Install and restart** to approve that version. No update is installed without your confirmation.
+If you have v0.10.0, quit it and install the latest version once using the table above. Back up your private profile before manually replacing the app. Desktop versions from v0.11.0 onward check the public GitHub release on startup and every 12 hours. Open **Settings → Desktop updates** to check now. Review the release notes, save your work, pause your timer and select **Install and restart** to approve that version. No update is installed without your confirmation.
 
 Use a writable Applications folder on macOS or the default per-user Windows installation. For read-only, customized or unsupported locations, follow **All releases** to install manually. The source ZIP does not self-update.
 
@@ -35,8 +35,7 @@ Before an in-app upgrade, Nortivation verifies the platform download against the
 
 1. Select a class in **Week** or **Agenda**. The card shows this occurrence's time and original room, matching course notices and up to six open deadlines from that date through the following 14 days. Open the source before acting on a move, cancellation or quiz. Uncertain dates and sections remain in **Course updates → Check**.
 2. Open **Add notes or analyze course material**. Write and save notes locally. **Use class notices** adds matched excerpts. **Get syllabus** requests available syllabus text for your matching Canvas course. **Add PDF** reads up to 40 pages of selectable text locally from a file up to 6 MB. Check the suggested week and edit down to the relevant text. You can paste an outline or a weekly reading list.
-3. **Preview AI request** shows the outgoing text, class date and week. Remove personal and restricted material. **Send to Codex** requires a separate [Codex CLI](https://developers.openai.com/codex/cli/) installation and `codex login` with ChatGPT. Or use **Copy request** and enter your notes manually. Verify every quote and date before **Append to notes → Save notes**. AI is optional. It cannot cancel a class or send an alert.
-4. For email, connect Gmail or Apple Mail, enable course markers, then select **Settings → Quercus / Canvas → Email class changes and quizzes**. The first successful scan establishes the baseline. Newly matched upcoming changes or quizzes go to the bell and optionally to that mailbox. Keep the app running and your computer awake. Changes to an existing task's deadline are handled separately.
+3. **Preview AI request** shows the outgoing text, class date and week. Check the excerpt and remove personal or restricted material before sending to a connected ChatGPT plan or an optional Codex CLI. You can also copy the request. Verify every quote and date before **Append to notes → Save notes**. AI cannot cancel a class.
 
 ## Run from the source ZIP
 
@@ -170,9 +169,10 @@ Only one email method is active. Disconnect it before switching. New alerts star
 
 ## Optional sign-in
 
-- **Continue with ChatGPT** opens the official [open-source sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in). Approve Nortivation if offered by your account. The app uses a loopback callback, requests identity scopes and checks the ID token. It saves a local profile, installation ID and registration for that account. No shared API key is included. The study planner below uses a separate Codex login or a copied prompt.
+- **Continue with ChatGPT** offers plan access through the [official open-source flow](https://developers.openai.com/siwc/token-sharing-open-source). Use **Sign in only** for identity without AI access. Both use a loopback callback. Your installation ID and account registration stay on the device.
+
 - **Google sign-in** verifies your email only. On a configured device, **Continue with Google** opens Google directly. See [Google setup](#google-setup) for first use.
-- **My account → Sign out** clears the visible local identity. Gmail, Canvas, the local Codex CLI and their grants are independent. See [SECURITY.md](SECURITY.md) for storage and removal. Share only the public download link. Never distribute your configured folder or personal data directory.
+- **My account → Sign out** clears the local identity, stops background AI and removes the local plan tokens. Check connected apps in ChatGPT if remote revocation fails. Gmail, Canvas, the local Codex CLI and their grants are independent. See [SECURITY.md](SECURITY.md) for storage and removal. Share only the public download link. Never distribute your configured folder or personal data directory.
 
 ## Google setup
 
@@ -189,11 +189,27 @@ Previously configured web clients and local `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_
 
 ## Study plan with your ChatGPT account
 
-Install the latest official [Codex CLI](https://developers.openai.com/codex/cli/) with `npm install -g @openai/codex`, run `codex login` and choose **Sign in with ChatGPT**. Verify with `codex login status`. Restart Nortivation from a terminal that can find the CLI. Your account and workspace must allow Codex. No OpenAI API key is needed for this workflow.
+Open **AI planner**. Start with a weekly task or explore the study tools. The original calendar, weekly task picks, focus timer and local plan generator work without an account.
 
-**AI planner → Ask ChatGPT** runs only on request. It uses a temporary directory, read-only sandbox, ephemeral execution, no shell tool or apps and ignores user config. The scheduling prompt contains the current time, seven days of class and task intervals, budget and up to 20 numbered deadlines. Task titles are mapped locally. Codex processes the prompt through your account, subject to account limits and provider settings. Review generated suggestions before using them. The plan stays in the page and never alters the calendar. **Copy prompt for ChatGPT** also works without CLI setup. Paste the prompt in ChatGPT manually.
+1. Choose **Connect ChatGPT → Continue with ChatGPT** to request plan access. Complete the permission screen on OpenAI. Account, plan, rollout and workspace restrictions apply. The app uses your eligible allowance or permitted credits. It has no access to your ChatGPT conversations. Use **Manage usage** to check limits.
+2. For **Ask about my week**, inspect the week checkbox and the preview. This mode can include up to 20 task names, due dates and busy times. The last three exchanges stay in this tab and are included in follow-ups. **Clear chat** removes that context. Including saved study preferences is optional.
+3. **Notes & flashcards**, **Practice quiz** and **Mistake review** accept pasted text or an excerpt from a text PDF. Read the preview before sending. Check the answers, save a set on your device and mark cards as learned. Reopen or delete it from **Saved decks**.
+4. **Syllabus** shows draft assessments with evidence. Verify every weight and date. Review and save each task individually, then **Review last syllabus** to continue in this tab. An inferred date starts at 11:59 pm until edited. **Other timetable** opens the normal timetable editor for review. Neither tool saves an AI draft automatically.
+5. The separate seven-day schedule prompt uses time blocks and numbered deadlines. Titles are mapped locally. You can copy the prompt or use an eligible plan. If you already use the [Codex CLI](https://developers.openai.com/codex/cli/), sign in with your own account and restart Nortivation where it can find the CLI for the optional manual fallback.
 
-[Account sign-in](https://developers.openai.com/codex/auth/) · [Non-interactive mode](https://developers.openai.com/codex/noninteractive/)
+### Study tools that work offline
+
+The next-task suggestion considers this week's choices, deadlines, priority, optional assessment weight, study time and grade targets. Set an estimate to override the usual duration. In **Exam plan**, preview a 7, 14 or 30 day sequence before adding it. Past stages are skipped. Repeating the same selection keeps existing tasks.
+
+**Edit grades** models results for the saved term. Enter your weighted mark so far, percent graded, expected average on the rest, target and credits. The forecast uses an illustrative [U of T undergraduate scale](https://engineering.calendar.utoronto.ca/sites/default/files/PDFs/Engineering-2026-2027.pdf#page=139) with credit weighting. Check your own faculty rules, required exam minimums and rounding. Grades remain local.
+
+### Autopilot is optional
+
+Each switch starts off. Keep the device awake and Nortivation running.
+
+- **Review Quercus updates with ChatGPT** requires plan access, Canvas course updates and a matching timetable. It sends cleaned excerpts and dates from eligible updates for the coming 14 days and recent announcements. The first check may include existing matches. Set 1–8 automatic requests per campus day, initially 3, with at most 8 excerpts each. Only enable it for material you may share. Manual requests are separate. Verify suggestions and cited text before acting. They cannot select a weekly task, submit work, or cancel a meeting.
+- **Use estimated effort** uses focus history or task type when generating a plan. **Adjust study blocks automatically** updates future generated blocks in an existing current-week plan, preserving manual bookings and elapsed blocks. Active timers defer adjustment.
+- Morning, evening and Sunday reports appear locally once per window (07:00–13:00, 19:00–midnight, Sunday 17:00–midnight campus time). Email requires a separate checkbox and an existing mail connection. No AI request is made for these reports.
 
 ## Storage and development
 
