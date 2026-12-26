@@ -1,3 +1,4 @@
+import { createCoach } from "./coach.js";
 import { createAssistant } from "./brief.js";
 import { icon } from "./icons.js";
 const $ = (s) => document.querySelector(s),
@@ -95,7 +96,38 @@ function clock() {
   today = now.slice(0, 10);
 }
 
+const coach = createCoach({
+  api,
+  button,
+  esc,
+  icon,
+  link,
+  modal,
+  pretty,
+  refresh,
+  state: () => s,
+  toast,
+  today: () => today,
+  editor,
+  taskForm,
+  startToday: async (id) => {
+    if (s.focus.active) return toast("Finish the current timer first.");
+    await changeTimer("start", { task: id, week: monday(today) });
+    selected = today;
+    view = "calendar";
+    render();
+    $("#focusTask")?.scrollIntoView({ block: "center" });
+  },
+  jump: () => {
+    selected = today;
+    view = "calendar";
+    dialog.close();
+    render();
+    $("#weekShelf")?.scrollIntoView({ block: "center" });
+  },
+});
 const assistant = createAssistant({
+  highlights: coach.highlights,
   api,
   button,
   esc,
@@ -116,6 +148,16 @@ async function refresh(force = true) {
     data.software?.status !== live.software?.status ||
     data.syncing !== live.syncing ||
     data.courseUpdates?.scanning !== live.courseUpdates?.scanning;
+  if (
+    s &&
+    (s.ai.active !== data.ai.active ||
+      s.identity?.provider !== data.identity?.provider ||
+      s.identity?.label !== data.identity?.label)
+  ) {
+    coach.reset();
+    plan = null;
+    if (dialog.open && dialog.querySelector(".coachDialog")) dialog.close();
+  }
   live = data;
   if (!s) {
     s = live;
@@ -760,11 +802,12 @@ function effortFields(task) {
   return `<div class="effortFields">
  <label>Estimated hours<input name="estimatedHours" type="number" inputmode="decimal" min="0.01" max="10000" step="0.01" placeholder="Optional" value="${esc(hours)}"></label>
  <label>Priority<select name="priority">${["Low", "Normal", "High"].map((p) => `<option ${priority === p ? "selected" : ""}>${p}</option>`).join("")}</select></label>
- </div>`;
+ </div><details class="coachWeight" ${task?.weight != null ? "open" : ""}><summary>Course weight (optional)</summary><label>Worth % of final mark<input name="weight" type="number" min="0" max="100" step="any" value="${esc(task?.weight)}"></label></details>`;
 }
 function readEffort(fields) {
   return {
     priority: fields.priority,
+    weight: fields.weight ? Number(fields.weight) : null,
     estimatedHours: fields.estimatedHours
       ? Number(fields.estimatedHours)
       : null,
@@ -908,6 +951,7 @@ async function submitAssignment(form, fields) {
   delete form.elements.due.dataset.date;
   form.elements.estimatedHours.value = "2";
   form.elements.priority.value = "Normal";
+  form.elements.weight.value = "";
   await refresh();
   if (matchMedia("(max-width: 940px)").matches) {
     $(".weekly").scrollIntoView({ block: "start" });
@@ -954,6 +998,7 @@ function render() {
   const warning = schoolWarning();
   $("#banner").innerHTML =
     assistant.banner(s.software) +
+    (view === "calendar" ? coach.intro() : "") +
     warning +
     [warning ? "" : s.error, s.mailError]
       .filter(Boolean)
@@ -994,7 +1039,8 @@ function render() {
       calendar(start)
     : view === "tasks"
       ? taskPage()
-      : study();
+      : coach.dashboard() + study();
+  if (view === "plan") coach.hydrate();
   if ($(".board")) {
     $(".board").scrollLeft = scroll;
     $(".board").scrollTop = vertical;
@@ -1029,6 +1075,13 @@ function markerStyle(n) {
         : "news";
 }
 function markerName(n) {
+  if (
+    !n.stale &&
+    !n.review &&
+    s.coach.notes[n.id]?.length &&
+    !["Class change", "Quiz"].includes(n.kind)
+  )
+    return "AI · " + n.kind;
   return n.stale
     ? "Saved"
     : n.review
@@ -1177,6 +1230,7 @@ function noticeDetail(n) {
  <small>${esc(n.source)}${n.posted ? " · " + (n.source === "Page" ? "Updated " : "Posted ") + pretty(n.posted, { month: "short", day: "numeric", year: "numeric" }) : ""}</small>
  ${n.excerpt !== n.title ? `<blockquote>${esc(n.excerpt)}</blockquote>` : ""}
  ${matching}
+ ${coach.highlights(n)}
  <p>${n.stale ? "Saved copy. Refresh failed. Check Canvas for the latest version." : esc(n.reason) + "."} Your timetable is unchanged.</p>
  ${link(n.url, "Open original on Canvas")}
  <div class="row wrap">${n.day ? button("noticeJump", "calendar", "Go to date", "outline", n.day) : ""}${button("hideNotice", "", "Hide note", "text", n.id)}</div>
@@ -1489,7 +1543,7 @@ function settings() {
  ${reminderSettings()}
  ${schoolStatus()}
  ${!s.canvas ? `<section><b>Private calendar feed</b><p>In Quercus, open Calendar → Calendar Feed. Paste your private .ics link below. Dated items only. Keep this link secret.</p>${s.customFeed ? button("removeFeed", "", "Remove feed", "outline") : `<form id="feedForm"><input type="password" name="url" required maxlength="4096" aria-label="Calendar link" autocomplete="off" placeholder="${esc(s.canvasHost)}/…ics"><button class="outline">Connect calendar feed</button></form>`}</section>` : ""}
- <section><b>ChatGPT via Codex</b><p>${s.codex ? "CLI found. Use codex login in your terminal to sign in with ChatGPT." : "Install @openai/codex and run codex login, or copy the prompt from AI planner."}</p></section>
+ ${coach.status()}
  <section><b>Share Nortivation</b><p>Send a friend the public app. Their download starts with an empty planner. Your data stays on this computer.</p><div class="row wrap">${button("share", "", "Copy download link", "outline")}${link(downloadURL, "Mac &amp; Windows downloads")}${link("https://github.com/Daniel-Chen-The-Creator/Nortivation/archive/refs/heads/main.zip", "Source ZIP")}</div></section>
  <section><b>Timetable & data</b><p>Local storage · one active term. Save a calendar snapshot before replacing your timetable.</p><div class="row wrap">${button("edit", "edit", "Edit classes", "outline")}${button("import", "upload", "Import", "outline")}${button("ics", "download", "Export .ics", "outline")}</div></section></div>`,
   );
@@ -1501,7 +1555,7 @@ function upload() {
   modal(
     "Upload timetable",
     uploadArea("file") +
-      `<p>On ACORN, open Timetable & Exams and print one term’s weekly view to PDF. Choose a text-based file under 6 MB. Your file stays on this computer.</p><div class="row between"><a href="/template.csv" download>CSV template</a>${button("edit", "plus", "Enter manually", "outline")}</div>`,
+      `<p>On ACORN, open Timetable & Exams and print one term’s weekly view to PDF. Choose a text-based file under 6 MB. Your file stays on this computer.</p><div class="row between"><a href="/template.csv" download>CSV template</a>${button("edit", "plus", "Enter manually", "outline")}</div><p>Different school or layout?</p>${button("coach-tool", "plan", "Review a timetable with AI", "soft", "timetable")}`,
   );
 }
 async function importFile(f) {
@@ -1617,16 +1671,10 @@ function account() {
   modal(
     identity ? "My account" : "Sign in",
     `<p>${identity ? "Signed in with " + esc(identity.provider) + " · " + esc(identity.label) : "Your planner works without an account."}</p>
-    <div class="loginButtons">${
+    ${identity ? coach.status() : ""}<div class="loginButtons">${
       identity
         ? button("logout", "", "Sign out", "outline")
-        : button(
-            "login",
-            "",
-            "Continue with ChatGPT",
-            "chatButton",
-            "chatgpt",
-          ) +
+        : button("coach-connect", "", "Continue with ChatGPT", "chatButton") +
           button(
             s.canGmail ? "login" : "googleSetup",
             "",
@@ -1635,7 +1683,7 @@ function account() {
             "google",
           )
     }</div>
-    <p>Signing in verifies your identity on this computer. Your data stays in one local planner.</p>
+    <p>Your data stays in one local planner. Switching accounts does not separate your timetable or notes.</p>
     ${button("settings", "bell", "Manage reminders", "text")}`,
   );
 }
@@ -1777,16 +1825,30 @@ function alerts() {
     `<div class="row between">${button("settings", "settings", "Settings", "text")}${button("read", "check", "Mark all read", "text")}</div>${s.alerts.map((a) => `<div class="notice"><b class="${a.read ? "" : "violet"}">${esc(a.kind)}</b><p>${esc(a.course)} · ${esc(a.title)}</p><small>${local(a.at).replace("T", " ")}${a.due ? (a.task === "quercus-access" ? " · Expires " : " · Due ") + local(a.due).replace("T", " ") : ""}</small>${a.courseNotice && notices().some((n) => n.id === a.courseNotice) ? button("notice", "", "Check original notice", "text", a.courseNotice) : ""}</div>`).join("") || "<p>New items, date changes and 72-hour reminders appear here.</p>"}`,
   );
 }
+function planningTasks() {
+  return open()
+    .filter((t) => {
+      if (t.source !== "Canvas" || !s.term?.meetings.length) return true;
+      const d = dueDay(t);
+      return (
+        s.courseUpdates?.courseIds?.some((cid) =>
+          t.id.startsWith("canvas-" + cid + "-"),
+        ) &&
+        (!d || (s.term.start <= d && d <= s.term.end))
+      );
+    })
+    .slice(0, 20);
+}
 function study() {
-  const items = open().slice(0, 20);
-  return `<div class="card pane study"><h2>Plan the next seven days</h2><p>Balance your next 20 tasks with scheduled classes. Check the suggested times against your syllabus.</p>
+  const items = planningTasks();
+  return `<div class="card pane study" style="margin-top:18px"><h2>Plan the next seven days</h2><p>Balance your next 20 tasks with scheduled classes. Check the suggested times against your syllabus.</p>
  ${
    !items.length
      ? "<p>Add an open task to start planning.</p>"
      : `<label>Daily study budget<select id="budget">${[30, 60, 90, 120, 180, 240].map((n) => `<option value="${n}" ${n === 120 ? "selected" : ""}>${n} minutes</option>`).join("")}</select></label>
- <p>${s.codex ? "Generate a plan with Codex signed in to ChatGPT, or copy the prompt." : "Copy your schedule and paste it into ChatGPT to make a plan."} The prompt includes numbered deadlines, busy times, the current time and your daily budget. Task names stay here.</p>
- <div class="row wrap">${s.codex ? button("generate", "plan", "Ask ChatGPT", "primary") : ""}${button("copy", "external", "Copy prompt for ChatGPT", "outline")}</div>
- <p id="planStatus" role="status">${!s.codex ? "For automatic plans, see Settings → ChatGPT via Codex." : ""}</p>
+ <p>${s.ai.active ? "Use your ChatGPT plan to review the next seven days." : s.codex ? "Generate a plan with Codex signed in to ChatGPT, or copy the prompt." : "Copy your schedule and paste it into ChatGPT to make a plan."} The prompt includes numbered deadlines, busy times, the current time and your daily budget. Task names stay here.</p>
+ <div class="row wrap">${s.ai.active || s.codex ? button("generate", "plan", "Ask ChatGPT", "primary") : ""}${button("copy", "external", "Copy prompt for ChatGPT", "outline")}</div>
+ <p id="planStatus" role="status">${!s.codex && !s.ai.active ? "Connect a plan from Settings to ask ChatGPT directly." : ""}</p>
  ${plan ? `<h3>Suggested schedule</h3><pre>${esc(plan.plan)}</pre><h3>Task key at generation</h3><ol>${plan.titles.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
  <h3>Current task key</h3>${items.map((t, i) => `<p><b>#${i + 1}</b> · ${esc(t.title)} · ${t.due ? local(t.due).replace("T", " ") : "No deadline"}</p>`).join("")}`
  }</div>`;
@@ -1796,8 +1858,7 @@ function promptText() {
     let d = plus(today, i);
     return schedule(d).map((m) => d + " " + m.start + "–" + m.end);
   });
-  return `Create a realistic seven-day study plan starting ${now} with at most ${$("#budget").value} minutes per day. Use 25-minute blocks, avoid the busy times, prioritize deadlines and flag overdue or infeasible tasks. Busy times: ${busy.join(", ")}. Task deadlines:\n${open()
-    .slice(0, 20)
+  return `Create a realistic seven-day study plan starting ${now} with at most ${$("#budget").value} minutes per day. Use 25-minute blocks, avoid the busy times, prioritize deadlines and flag overdue or infeasible tasks. Busy times: ${busy.join(", ")}. Task deadlines:\n${planningTasks()
     .map((t, i) => "#" + (i + 1) + " " + (t.due ? local(t.due) : "unscheduled"))
     .join("\n")}`;
 }
@@ -1805,6 +1866,7 @@ function promptText() {
 async function act(b) {
   const { act: a, id } = b.dataset,
     t = s.tasks[id];
+  if (a.startsWith("coach-")) return coach.act(a.slice(6), id, b);
   if (a.startsWith("brief-")) return assistant.act(a.slice(6), id);
   if (["calendar", "tasks", "plan"].includes(a)) {
     view = a;
@@ -1887,10 +1949,16 @@ async function act(b) {
   }
   if (a === "account") return account();
   if (a === "logout") {
-    await api("signout", {});
+    const outcome = await api("signout", {});
+    coach.reset();
+    plan = null;
     await refresh();
     dialog.close();
-    return toast("Signed out. Your local planner stays on this device.");
+    return toast(
+      outcome.revoked
+        ? "Signed out. Your local planner stays on this device."
+        : "Signed out locally. Check Login connections in ChatGPT to revoke access.",
+    );
   }
   if (a === "login" && id === "google") return startGoogle(id);
   if (a === "appleList") return appleList();
@@ -2156,7 +2224,10 @@ async function act(b) {
   if (a === "generate") {
     $("#planStatus").textContent = "Building your plan…";
     try {
-      plan = await api("plan", { minutes: Number($("#budget").value) });
+      plan = await api("plan", {
+        minutes: Number($("#budget").value),
+        direct: s.ai.active,
+      });
     } finally {
       if ($("#planStatus")) $("#planStatus").textContent = "";
     }
@@ -2398,6 +2469,22 @@ refresh()
       const purpose = sessionStorage.googlePurpose;
       delete sessionStorage.googlePurpose;
       const connected = location.hash === "#connected";
+      if (sessionStorage.aiLogin) {
+        delete sessionStorage.aiLogin;
+        history.replaceState(null, "", "/");
+        if (connected && s.ai.active) {
+          view = "plan";
+          render();
+          if (s.ai.welcome) coach.welcome();
+          return;
+        }
+        account();
+        return toast(
+          connected
+            ? "Signed in without plan access. Check your ChatGPT permissions."
+            : "Authorization did not finish. You can still study offline.",
+        );
+      }
       if (purpose === "gmail") settings();
       if (purpose === "google" && !connected) account();
       toast(

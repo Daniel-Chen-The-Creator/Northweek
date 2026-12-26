@@ -142,7 +142,16 @@ def check(path, home):
             and not first["gmail"]
             and not first["canvas"]
             and not first["term"]
+            and not first["ai"]["active"]
+            and not first["coach"]["monitoring"]
         )
+        assert request("/api/coach")["picks"] == []
+        mark = dict(
+            course="ABC101", current=80, assessed=50, expected=90, target=85, credits=1
+        )
+        forecast = request("/api/coach/grades", {"courses": [mark]})
+        assert forecast["courses"][0]["need"] == 90
+        assert forecast["projected"] == 4
         for route in (
             "/",
             "/styles.css",
@@ -150,6 +159,8 @@ def check(path, home):
             "/icons.js",
             "/brief.js",
             "/brief.css",
+            "/coach.js",
+            "/coach.css",
             "/mark.svg",
             "/inter.woff2",
             "/ridge.svg",

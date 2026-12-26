@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 env:
-  VERSION: '0.11.0'
+  VERSION: '0.12.0'
   PYTHONUTF8: '1'
 
 jobs:
@@ -125,10 +125,10 @@ jobs:
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
           ## What's new
 
-          - Open a class to see readings, preparation, supplies, linked announcements and upcoming deadlines. Review changes against the original source.
-          - Add text from a course PDF locally. Optionally send selected text to Codex using your own ChatGPT login, then review and save the draft.
-          - Opt in to email for new schedule changes and quizzes in Settings. Requires Canvas course access and a connected mail account.
-          - Install this release manually once. Future desktop releases appear in Settings with notes, a confirmation step, integrity checks, a local database backup and a startup test before the new app opens your planner.
+          - Open AI planner for a suggested next task, study statistics, exam preparation and a grade forecast. These tools work locally.
+          - Connect an eligible ChatGPT plan separately from identity sign-in. Review text before asking about your week, making flashcards or extracting assessment dates. Direct access uses plan allowance or permitted credits. No developer key is bundled.
+          - In Autopilot, optionally review short excerpts from matching Canvas classes, adjust this week's future study blocks and receive daily or weekly summaries. Background AI is off by default. Check original sources before acting on suggestions.
+          - On v0.11.0, open desktop updates in Settings or use the installers below. Your existing planner data stays on your device.
 
           ## Install Nortivation
 

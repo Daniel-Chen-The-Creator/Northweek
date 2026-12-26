@@ -10,6 +10,7 @@ const releases =
   "https://github.com/Daniel-Chen-The-Creator/Nortivation/releases/latest";
 
 export function createAssistant({
+  highlights = () => "",
   api,
   button,
   esc,
@@ -32,7 +33,7 @@ export function createAssistant({
   const input = (field) => dialog.querySelector('[data-note="' + field + '"]');
 
   function sourceRow(n) {
-    return `<div class="briefSource"><span>${esc(n.text)}</span><div class="row wrap">
+    return `<div class="briefSource"><span>${esc(n.text)}</span>${highlights(n)}<div class="row wrap">
       ${button("notice", "", "View " + esc(n.source.toLowerCase()), "text", n.id)}
       ${n.url ? link(n.url, "Original") : ""}</div></div>`;
   }
@@ -270,8 +271,8 @@ export function createAssistant({
       if (!root.isConnected || text !== box.value.trim()) return;
       review.innerHTML = `<b>Review before sending</b><p>This request includes the class date, week and the edited text below. Nothing has been sent to AI yet.</p>
         <pre class="briefPrompt">${esc(result.prompt)}</pre>
-        <p>${state().codex ? "Send once through Codex using your ChatGPT login. Check the result before saving." : "Copy the request into ChatGPT, then paste the details into your notes. For direct analysis install Codex and sign in with ChatGPT."}</p>
-        <div class="row wrap">${state().codex ? btn("send", "Send to Codex", "primary", "plan") : ""}${btn("copy", "Copy request", "outline")}</div>`;
+        <p>${state().ai?.active ? "Send once using your ChatGPT plan." : state().codex ? "Send once through Codex using your ChatGPT login. Check the result before saving." : "Copy the request into ChatGPT, then paste the details into your notes. Connect a ChatGPT plan in Settings for direct analysis."}</p>
+        <div class="row wrap">${state().ai?.active ? btn("sendDirect", "Send to ChatGPT", "primary", "plan") : state().codex ? btn("send", "Send to Codex", "primary", "plan") : ""}${btn("copy", "Copy request", "outline")}</div>`;
       review.scrollIntoView({ block: "nearest" });
       return;
     }
@@ -281,8 +282,13 @@ export function createAssistant({
       );
       return toast("Request copied");
     }
-    if (action === "send") {
-      const data = { ...target, text: box.value.trim(), consent: true };
+    if (action === "send" || action === "sendDirect") {
+      const data = {
+        ...target,
+        text: box.value.trim(),
+        consent: true,
+        direct: action === "sendDirect",
+      };
       const wait = document.createElement("p");
       wait.setAttribute("role", "status");
       wait.textContent = "Analyzing this class…";

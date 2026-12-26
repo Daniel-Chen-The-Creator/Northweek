@@ -120,7 +120,7 @@ def reconcile(s, rows, source, now):
         if t["source"] == "Canvas" and not t["due"]:
             t["week"] = (prior or {}).get("week", week) if t["done"] else week
         if prior:
-            for field in ("estimatedHours", "priority", "weekPicks"):
+            for field in ("estimatedHours", "priority", "weight", "weekPicks"):
                 if field in prior:
                     t[field] = prior[field]
         keep[t["id"]] = t
@@ -182,6 +182,13 @@ def reminders(s, now=None):
         }
 
     def active(a):
+        if a.get("report"):
+            settings = s.get("coachSettings", {})
+            return (
+                settings.get("email")
+                and settings.get(a["report"])
+                and now - a["at"] < 21600
+            )
         if a.get("courseNotice"):
             return a["courseNotice"] in visible and now - a["at"] < 86400
         if a["task"] == "quercus-access":
@@ -212,6 +219,9 @@ def digest(items, zone):
             when = "Access expiry · " + when
         if a.get("courseNotice"):
             when = "Check the original on Canvas before changing your plans."
+        if a.get("report"):
+            lines.append(f"{a['kind']} · {a['course']}\n{a['title']}")
+            continue
         lines.append(f"{a['kind']} · {a['course']}\n{a['title']}\n{when}")
     return "\n\n".join(lines)
 

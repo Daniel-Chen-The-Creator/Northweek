@@ -292,7 +292,7 @@ class Releases(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.name = "Nortivation-Windows-x64-Setup.exe"
-        self.tag = "v0.12.0"
+        self.tag = "v0.12.1"
 
     def test_assets_and_order(self):
         self.assertEqual(
