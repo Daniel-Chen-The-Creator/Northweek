@@ -13,8 +13,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field, StrictBool
 from starlette.concurrency import run_in_threadpool
 
+from . import chatgpt, planner, updates
 from . import connections as conn
-from . import planner, updates
 from .store import db
 from .timetable import Model
 
@@ -260,6 +260,7 @@ class Material(Target):
 
 
 class Analyze(Material):
+    direct: StrictBool = False
     consent: StrictBool
 
 
@@ -296,16 +297,23 @@ def analyze(data: Analyze, request: Request):
         raise HTTPException(403, "Review and confirm the text first.")
     with db() as s:
         week = occurrence(s, data)[3]
+    session = s.get("aiSession")
     if not planner.busy.acquire(False):
         raise HTTPException(409, "Wait for the other AI request to finish.")
     try:
-        result = planner.ask(prompt_for(data, week))
+        result = (
+            chatgpt.ask(prompt_for(data, week), session)
+            if data.direct
+            else planner.ask(prompt_for(data, week))
+        )
         raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", result.strip(), flags=re.I)
         draft = Draft.model_validate_json(raw)
         text = " ".join(clean_text(data.text).split())
         items = [i for i in draft.items if " ".join(i.quote.split()) in text]
         if not items:
             raise ValueError
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(
             422,
