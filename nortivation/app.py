@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
-from . import briefs, planner, releases, updates
+from . import briefs, chatgpt, coach, insights, planner, releases, updates
 from . import connections as conn
 from .store import ROOT, db, milliseconds, reconcile, reminders, stop_interval
 from .timetable import Model, T, Term, export, parse_csv, parse_pdf
@@ -155,6 +155,8 @@ async def lifespan(app):
     stop = threading.Event()
     job = threading.Thread(target=worker, args=(stop,), daemon=True)
     scanner = threading.Thread(target=updates.worker, args=(stop,), daemon=True)
+    companion = threading.Thread(target=coach.worker, args=(stop,), daemon=True)
+    companion.start()
     scanner.start()
     job.start()
     yield
@@ -163,6 +165,7 @@ async def lifespan(app):
     updates.request()
     job.join(timeout=2)
     scanner.join(timeout=2)
+    companion.join(timeout=2)
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -241,6 +244,8 @@ def state():
             identity=s.get("identity"),
             poll=conn.POLL,
             codex=planner.available(),
+            ai=chatgpt.status(s),
+            coach=coach.snapshot(s),
             syncing=sync_lock.locked(),
         )
 
@@ -277,6 +282,8 @@ def term(data: Term):
         if s["term"]:
             periods.append({k: s["term"][k] for k in ("start", "end", "name")})
         s["term"] = data.model_dump(mode="json")
+        if s.get("autoScope") and coach.scope(s) != s["autoScope"]:
+            chatgpt.stop_auto(s)
         updates.reset(s)
         if updates.enabled(s):
             updates.request(True)
@@ -466,6 +473,7 @@ class Block(Model):
 
 
 class Effort(Model):
+    weight: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     estimatedHours: float | None = Field(
         default=None, gt=0, le=10000, allow_inf_nan=False
     )
@@ -529,6 +537,9 @@ def save(data, id=None):
             estimatedHours=data.estimatedHours
             if "estimatedHours" in data.model_fields_set
             else old.get("estimatedHours"),
+            weight=data.weight
+            if "weight" in data.model_fields_set
+            else old.get("weight"),
             priority=data.priority
             if "priority" in data.model_fields_set
             else old.get("priority", "Normal"),
@@ -837,6 +848,8 @@ def update_preferences(data: UpdateAction):
             updates.reset(s)
             updates.disable_mail(s)
             s["showUpdates"] = data.action == "on"
+            if not s["showUpdates"]:
+                chatgpt.stop_auto(s)
             if s["showUpdates"]:
                 updates.request(True)
     return True
@@ -873,6 +886,7 @@ def enable_apple(data: MailAccount):
                 raise HTTPException(409, "Disconnect your current email first.")
             s["auth"]["apple"] = {"email": data.address}
             s.update(pending=[], mailError="", courseMail=False)
+            s.setdefault("coachSettings", {})["email"] = False
     return True
 
 
@@ -940,12 +954,14 @@ attempts = {}
 
 
 @app.post("/api/login/{provider}")
-def login(provider: Literal["chatgpt", "google"]):
+def login(provider: Literal["chatgpt", "google"], request: Request, plan: bool = False):
+    if plan and (provider != "chatgpt" or request.headers.get("origin") != conn.ORIGIN):
+        raise HTTPException(403, "Authorize in Nortivation.")
     key = secrets.token_urlsafe(32)
     with login_lock, db() as s:
         if provider == "google" and not all(conn.config("gmail", s).values()):
             raise HTTPException(400, "Set up Google sign-in first.")
-        url, attempt = conn.begin_login(provider, key, s)
+        url, attempt = conn.begin_login(provider, key, s, plan=plan)
         attempts[provider] = (key, now() + 600, attempt)
     res = JSONResponse({"url": url})
     res.set_cookie(
@@ -987,10 +1003,11 @@ def identity_callback(
 
 @app.post("/api/signout")
 def signout():
-    with login_lock, db() as s:
+    with login_lock, chatgpt.guard, db() as s:
         attempts.clear()
         s.pop("identity", None)
-    return True
+        old = chatgpt.detach(s)
+    return {"revoked": chatgpt.retire(old)}
 
 
 @app.get("/")
@@ -1062,6 +1079,7 @@ def callback(
                         if "apple" in s["auth"]:
                             raise ValueError("Active email changed")
                         s.update(pending=[], mailError="", courseMail=False)
+                        s.setdefault("coachSettings", {})["email"] = False
                     elif s["auth"].get("canvas", {}).get("developer"):
                         raise ValueError("Active Canvas connection changed")
                     elif s["auth"].get("canvas", {}).get("user") != auth.get("user"):
@@ -1079,6 +1097,7 @@ def callback(
 
 
 def clear_remote(s):
+    chatgpt.stop_auto(s)
     updates.reset(s)
     s.pop("showUpdates", None)
     updates.disable_mail(s)
@@ -1112,6 +1131,7 @@ def disconnect(provider: Literal["gmail", "apple", "canvas"]):
         s["auth"].pop(provider, None)
         if provider != "canvas":
             s.update(pending=[], mailError="", courseMail=False)
+            s.setdefault("coachSettings", {})["email"] = False
         else:
             clear_remote(s)
     wake.set()
@@ -1196,22 +1216,31 @@ def make_week(data: WeekRequest):
             limits = plans.get(key, {}).get("limits") or s.get(
                 "weekLimits", DEFAULT_LIMITS
             )
-        plans[key] = planner.weekly_plan(s, start, limits, current)
+        plans[key] = insights.week_plan(s, start, limits, current)
         return plans[key]
 
 
 class Plan(Model):
+    direct: bool = False
     minutes: int = Field(ge=25, le=480)
 
 
 @app.post("/api/plan")
-def plan(data: Plan):
+def plan(data: Plan, request: Request):
+    if data.direct and request.headers.get("origin") != conn.ORIGIN:
+        raise HTTPException(403, "Continue in Nortivation.")
     if not planner.busy.acquire(False):
         raise HTTPException(409, "Plan in progress")
     try:
         with db() as s:
             snapshot = s
+        if data.direct:
+            key = snapshot.get("aiSession")
+            chatgpt.require(snapshot, key)
+            return planner.study(snapshot, data.minutes, lambda p: chatgpt.ask(p, key))
         return planner.study(snapshot, data.minutes)
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(
             400,
@@ -1221,5 +1250,6 @@ def plan(data: Plan):
         planner.busy.release()
 
 
+app.include_router(coach.router)
 app.include_router(briefs.router)
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True))
