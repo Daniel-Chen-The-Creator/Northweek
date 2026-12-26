@@ -1,0 +1,358 @@
+/* Study workspace: same type, spacing and controls as the calendar. */
+.coachStack,
+.coachDialog,
+.coachSection,
+.coachHero,
+#coachReview:not(:empty),
+#coachToday,
+#coachGrades,
+#gradeReport,
+#examResult:not(:empty) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 15px;
+  overflow-wrap: anywhere;
+}
+.coachStack {
+  gap: 18px;
+}
+.coachSection,
+.coachHero,
+.starter {
+  padding: 22px 24px;
+}
+.starter {
+  margin-top: 18px;
+}
+.starter h3 {
+  font-size: 16px;
+}
+.coachHero {
+  background:
+    radial-gradient(ellipse at 100% -20%, #c6f4e9 2%, transparent 52%),
+    linear-gradient(120deg, #fff 10%, #ecf3ff);
+  border-color: #d5e3f2;
+}
+.coachHero h2 {
+  font-size: clamp(21px, 2vw, 30px);
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+.coachEyebrow,
+.coachTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #2753ae;
+  font-weight: 680;
+}
+.coachTag,
+.coachSteps span:first-child {
+  border-radius: 8px;
+  padding: 6px 9px;
+  background: #f1f4fa;
+  color: #50627b;
+  font-size: 12px;
+}
+.coachTag.ready,
+.coachSteps .ready:first-child {
+  background: #e0f7f0;
+  color: #096857;
+}
+.coachSteps,
+.coachNumbers,
+.coachActions,
+.coachPair {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.coachPair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.starter .coachSteps {
+  margin-top: 10px;
+}
+.coachSteps button,
+.coachActions button,
+.coachNext button {
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: white;
+  justify-content: start;
+  text-align: left;
+  gap: 10px;
+  white-space: normal;
+  line-height: 1.4;
+}
+.coachSteps button:hover,
+.coachActions button:hover,
+.coachNext button:hover {
+  border-color: #abc4ed;
+  background: #f4f8ff;
+}
+.coachSteps span:first-child {
+  background: var(--soft);
+  color: var(--purple);
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: grid;
+  place-content: center;
+}
+.coachStack small,
+.coachDialog small,
+.starter small,
+.coachStack p,
+.coachDialog p,
+.coachCallout q {
+  display: block;
+  line-height: 1.55;
+  color: #52637c;
+  font-size: 13px;
+  font-weight: 450;
+  margin: 0;
+}
+.coachStack p,
+.coachDialog p {
+  font-size: 14px;
+}
+.coachNext {
+  display: grid;
+  gap: 5px;
+}
+.coachNext button {
+  justify-content: space-between;
+  background: #ffffffbc;
+  padding: 9px 14px;
+}
+.coachNext small {
+  flex-shrink: 0;
+}
+.coachActions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.coachActions button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  padding: 15px 16px;
+  gap: 5px;
+}
+.coachActions strong {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #1a467a;
+  font-size: 14px;
+  font-weight: 650;
+}
+.coachActions svg {
+  width: 15px;
+  color: #4d74b1;
+}
+.coachNumbers {
+  background: #f4f7fc;
+  border-radius: 12px;
+  padding: 15px;
+  margin-bottom: 7px;
+}
+.coachNumbers strong {
+  display: block;
+  font-size: 18px;
+  letter-spacing: -0.025em;
+  padding-top: 3px;
+}
+.coachTable {
+  overflow-x: auto;
+}
+.coachTable table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: left;
+}
+.coachTable th,
+.coachTable td {
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.coachTable thead {
+  color: #4a607e;
+}
+.coachGrade {
+  display: grid;
+  grid-template-columns: 1.3fr repeat(5, 1fr) auto;
+  gap: 9px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  align-items: end;
+}
+.coachGrade button {
+  height: 36px;
+}
+.coachGrade label,
+.coachPair label {
+  min-width: 0;
+}
+.coachDialog button,
+.coachStack button {
+  white-space: normal;
+}
+.coachDialog .chatButton {
+  min-height: 44px;
+}
+.coachDialog textarea {
+  resize: vertical;
+  max-width: 100%;
+  border: 1px solid #ced8e6;
+  border-radius: 10px;
+  font:
+    400 14px/1.55 Inter,
+    Arial,
+    sans-serif;
+  color: inherit;
+  padding: 10px;
+  width: 100%;
+}
+.coachDialog hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  margin: 2px 0;
+}
+.coachOption {
+  display: flex;
+  align-items: start;
+  gap: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.coachOption input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin: 1px 0;
+  accent-color: var(--purple);
+}
+.coachOption span {
+  flex: auto;
+}
+.coachOption small {
+  margin-top: 3px;
+}
+.coachCallout,
+.coachCard,
+.coachMsg,
+.coachStack .coachWarning {
+  padding: 14px 16px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  background: #f1f6fe;
+  overflow-wrap: anywhere;
+}
+.coachCallout q {
+  border-left: 2px solid #829dcc;
+  padding-left: 12px;
+  margin: 7px 0;
+}
+.coachCard {
+  background: white;
+  border: 1px solid var(--line);
+}
+.coachCard summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.coachCard[open] p,
+.coachCallout p,
+.coachMsg p {
+  margin: 8px 0;
+}
+.coachAnswer,
+.coachMsg p {
+  white-space: pre-wrap;
+}
+.coachStack .coachWarning {
+  color: #734817;
+  background: #fff4dc;
+}
+.coachMsg.user {
+  background: #e5f7f2;
+}
+.coachStack .row,
+.coachDialog .row {
+  min-width: 0;
+}
+dialog:has(.coachDialog):not(.large) {
+  width: min(575px, 95vw);
+}
+#coachReview .briefPrompt {
+  max-height: 210px;
+  overflow: auto;
+}
+@media (max-width: 1220px) {
+  .coachStack .coachSteps,
+  .coachActions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .coachGrade {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .starter .coachSteps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .coachSection,
+  .coachHero,
+  .starter {
+    padding: 15px;
+  }
+  .coachNumbers,
+  .coachGrade {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .coachSteps button,
+  .coachActions button {
+    padding: 10px;
+    gap: 6px;
+  }
+  .coachSteps span:first-child {
+    width: 20px;
+    height: 20px;
+  }
+  .coachStack small,
+  .starter small {
+    font-size: 12px;
+  }
+  .coachStack button,
+  .coachDialog button:not(.text) {
+    min-height: 42px;
+  }
+  .coachActions strong {
+    font-size: 13px;
+  }
+  .coachStack .row {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 410px) {
+  .coachStack .coachSteps,
+  .starter .coachSteps,
+  .coachActions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.coachWeight summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: #41608e;
+}
+.coachWeight[open] label {
+  margin-top: 9px;
+}
