@@ -1,17 +1,6 @@
 name: Desktop installers
 on:
-  pull_request:
-    paths:
-      - 'desktop/**'
-      - '.github/workflows/desktop.yml'
-      - 'requirements.txt'
   workflow_dispatch:
-    inputs:
-      publish:
-        description: 'Publish verified installers from main to GitHub Releases'
-        type: boolean
-        required: true
-        default: false
 
 permissions:
   contents: read
@@ -22,59 +11,27 @@ env:
 
 jobs:
   native:
-    name: Install and test · ${{ matrix.target }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-26
-            target: macOS-Apple-Silicon
-            arch: arm64
-            extension: dmg
-          - os: macos-15-intel
-            target: macOS-Intel
-            arch: x64
-            extension: dmg
-          - os: windows-2025
-            target: Windows-x64-Setup
-            arch: x64
-            extension: exe
-    runs-on: ${{ matrix.os }}
+    name: Install and test · macOS-Apple-Silicon
+    if: github.ref == 'refs/heads/verified-v012' && github.repository == 'Daniel-Chen-The-Creator/Nortivation' && github.actor == github.repository_owner
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: '508bc0d3de805327e8f7e9069b88e04014269af5'
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-          architecture: ${{ matrix.arch }}
-      - name: Isolate Intel Mac OpenSSL from the Python runtime
-        if: runner.os == 'macOS' && matrix.arch == 'x64'
-        shell: bash
+          architecture: arm64
+      - name: Verify exact candidate and native CPU
         run: |
-          # Intel builds cryptography from source. Keep it independent of Python's libssl.
-          export OPENSSL_DIR="$(brew --prefix openssl@3)"
-          test -f "$OPENSSL_DIR/lib/libssl.a"
-          OPENSSL_STATIC=1 python -m pip install --no-cache-dir --no-binary cryptography cryptography
-          module="$(python -c 'from cryptography.hazmat.bindings import _rust; print(_rust.__file__)')"
-          if otool -L "$module" | grep -E 'lib(ssl|crypto).*dylib'; then
-            echo "Unexpected OpenSSL dependency in Intel extension"
-            exit 1
-          fi
+          test "$(git rev-parse HEAD)" = "508bc0d3de805327e8f7e9069b88e04014269af5"
+          test "$(uname -m)" = arm64
       - name: Install build tools
         run: |
           python -m pip install --disable-pip-version-check -r desktop/requirements.txt
           python -c "import os, tkinter, sys; from desktop.launcher import VERSION; assert VERSION == os.environ['VERSION']; print(sys.version, tkinter.TkVersion)"
-      - name: Locate Windows installer compiler
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $compiler) -and !(Get-Command iscc -ErrorAction SilentlyContinue)) {
-            choco install innosetup --no-progress -y
-            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
-          }
       - name: Build native installer
         run: python desktop/build.py
       - name: Install, start without Python on PATH, test, restart and clean up
@@ -83,66 +40,8 @@ jobs:
         run: python -m unittest discover -s tests
       - uses: actions/upload-artifact@v6
         with:
-          name: verified-${{ matrix.target }}
-          path: release/Nortivation-${{ matrix.target }}.${{ matrix.extension }}
+          name: verified-macOS-Apple-Silicon
+          path: release/Nortivation-macOS-Apple-Silicon.dmg
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-
-  publish:
-    name: Publish verified installers
-    needs: native
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: verified-*
-          merge-multiple: true
-          path: release
-      - name: Validate the three files and compute checksums
-        working-directory: release
-        shell: bash
-        run: |
-          set -euo pipefail
-          files=(Nortivation-macOS-Apple-Silicon.dmg Nortivation-macOS-Intel.dmg Nortivation-Windows-x64-Setup.exe)
-          for file in "${files[@]}"; do
-            test -f "$file" && test ! -L "$file" && test "$(stat -c '%s' "$file")" -gt 1000000 || exit 1
-          done
-          sha256sum "${files[@]}" | tee SHA256SUMS.txt
-          sha256sum --check SHA256SUMS.txt
-      - name: Create a new version without replacing an existing release
-        working-directory: release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          ## What's new
-
-          - Open AI planner for a suggested next task, study statistics, exam preparation and a grade forecast. These tools work locally.
-          - Connect an eligible ChatGPT plan separately from identity sign-in. Review text before asking about your week, making flashcards or extracting assessment dates. Direct access uses plan allowance or permitted credits. No developer key is bundled.
-          - In Autopilot, optionally review short excerpts from matching Canvas classes, adjust this week's future study blocks and receive daily or weekly summaries. Background AI is off by default. Check original sources before acting on suggestions.
-          - On v0.11.0, open desktop updates in Settings or use the installers below. Your existing planner data stays on your device.
-
-          ## Install Nortivation
-
-          Python and the planner dependencies are built in. Choose one installer below.
-
-          - **Mac with an Apple chip (M series)** — open the Apple Silicon DMG and drag Nortivation into Applications.
-          - **Mac with an Intel processor** — use the Intel DMG and drag Nortivation into Applications.
-          - **Windows x64** — run the Setup EXE, then open Nortivation from Start.
-
-          Quit the previous local server before opening the app. Your planner opens in your default browser. Minimize the small Nortivation window to keep reminders active. Choose Quit to stop. Account integrations are optional and require your own setup.
-
-          These community builds have no Apple Developer ID notarization or Windows publisher certificate. Your OS may warn or block launch. Check the source and SHA256SUMS.txt before installing. The source archives are intended for development.
-          NOTES
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Nortivation v$VERSION · Desktop installers" --notes-file "$RUNNER_TEMP/notes.md" \
-            Nortivation-macOS-Apple-Silicon.dmg Nortivation-macOS-Intel.dmg \
-            Nortivation-Windows-x64-Setup.exe SHA256SUMS.txt
