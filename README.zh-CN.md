@@ -23,7 +23,7 @@ Mac 在苹果菜单的“关于本机”里查看芯片。当前安装包未经 
 
 ## 从 v0.10.0 升级
 
-先退出旧版，备份个人数据目录，按上表手动安装一次 v0.11.0。之后，桌面版每次启动和运行期间每 12 小时检查一次 GitHub 正式版。打开 **Settings → Desktop updates** 可手动检查。阅读说明，保存工作并暂停计时，确认安装后才会下载并重启。
+如果使用 v0.10.0，请先退出旧版，备份个人数据目录，按上表手动安装最新版。自 v0.11.0 起，桌面版每次启动和运行期间每 12 小时检查一次 GitHub 正式版。打开 **Settings → Desktop updates** 可手动检查。阅读说明，保存工作并暂停计时，确认安装后才会下载并重启。
 
 Mac 建议使用可写的 Applications 文件夹，Windows 使用默认的个人安装目录。自定义目录、只读位置或源码版需要手动升级。应用内升级会核对 GitHub 文件摘要和 SHA256SUMS.txt，退出旧服务，在个人数据目录的 `backups` 下备份数据库，并用临时数据测试新版启动。安装或启动自检失败时，程序会尝试恢复旧版。断电等意外可能需要手动恢复。备份包含私人数据，请勿分享。
 
@@ -31,8 +31,7 @@ Mac 建议使用可写的 Applications 文件夹，Windows 使用默认的个人
 
 1. 在 **Week** 或 **Agenda** 点一节课，查看时间、原教室、课堂主题、阅读、准备事项、要带的东西，以及从当天起两周内最近的六项未完成作业。停课、换教室、改时间或小测请点 **Original** 核实。无法确定日期或班号时看 **Course updates → Check**。
 2. 展开 **Add notes or analyze course material**，可以直接手写和保存笔记。点 **Use class notices** 选用匹配的公告摘录，**Get syllabus** 从已连接的 Canvas 获取可用大纲，**Add PDF** 在本机读取可选中文字的 PDF，文件不超过 6 MB，最多取前 40 页。还可粘贴每周安排。请核对周次、日期和班号。
-3. 点 **Preview AI request** 查看准备发送的日期、周次和文本，删掉个人信息和禁止分享的内容。点 **Send to Codex** 才调用 AI。需要另装 Codex CLI 并用 `codex login` 登录自己的 ChatGPT。也可点 **Copy request** 手动使用。核对引用后点 **Append to notes → Save notes**，只保存这一节的笔记。
-4. 需要邮件时先连 Gmail 或 Apple Mail，启用课程标记，再点 **Settings → Quercus / Canvas → Email class changes and quizzes**。首次同步先记录已有内容，后续新匹配到的变动和小测会进通知中心，可选邮件提醒。请保持电脑唤醒和应用运行。
+3. 点 **Preview AI request** 查看日期、周次和文本。删掉个人信息和禁止分享的内容。可以使用已授权的 ChatGPT 套餐，也可以通过自己安装的 Codex CLI 发送，或点 **Copy request** 手动使用。核对引文后点 **Append to notes → Save notes**，只保存这一节的笔记。
 
 ## 用源码 ZIP 启动（首次需要联网）
 
@@ -83,7 +82,8 @@ sh start.sh
 
 右上角 **Sign in** 支持自己的 ChatGPT 或 Google 账号。每台电脑的数据独立。登录用于确认身份，所有人共用同一台电脑上的一份本地数据。退出账号不会锁住日历或清除学习记录，也不会断开另行授权的 Gmail、Canvas 或 Codex。请使用自己的操作系统账户。
 
-- **Continue with ChatGPT** 使用 [官方开源应用登录流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)，在官方页面完成授权。自动生成学习计划仍需下文的 Codex 登录，也可以直接复制提示词。
+- **Continue with ChatGPT** 走[官方开源应用授权流程](https://developers.openai.com/siwc/token-sharing-open-source)。选择 **Sign in only** 只确认身份。要让 AI 帮你学习，还需允许使用自己的 ChatGPT 套餐。退出登录会删除本地的套餐令牌并关闭自动课程分析。如果远程撤销失败，请在 ChatGPT 中检查授权。
+
 - **Google sign-in** 只用来验证邮箱。已配置的电脑可直接点 **Continue with Google**，首次配置见下方「提醒和 Gmail」。仅使用课表、Quercus 或 Mac 自带邮件提醒时，可以跳过 Google 登录。
 
 分享时直接发顶部下载链接。请勿发送已经配置过的文件夹、密钥、个人课表或数据库。
@@ -147,19 +147,28 @@ sh start.sh
 
 Mac 用户可选登录后自启。先把项目放在 `~/Projects/Nortivation` 等稳定位置，运行一次 `sh start.sh` 确认成功，然后按 Control+C 停止。运行 `python3 mac_background.py install` 安装当前用户的后台服务。卸载使用 `python3 mac_background.py remove`。移动文件或切回手动启动前先卸载。不要同时运行两个服务。
 
-## 使用自己的 ChatGPT 账号
+## 第一次使用 AI planner
 
-安装 Node.js 后，在终端执行以下命令。
+打开顶部的 **AI planner**，先看今天可以做哪件事。你可以查看任务、开始计时、试算成绩和安排复习。这些功能在本地运行，免登录。
 
-```sh
-npm install -g @openai/codex
-codex login
-codex login status
-```
+1. 需要 AI 时，点 **Connect ChatGPT → Continue with ChatGPT**，在 OpenAI 页面确认授权。是否可用取决于账号、工作区和开放范围。直接授权无需另装 Codex 或填写 API Key，会使用你的套餐额度或允许使用的点数。点 **Manage usage** 查看用量。Nortivation 不能读取你的 ChatGPT 历史对话。
+2. **Ask about my week** 可询问今天先做什么。默认勾选本周信息，最多包含 20 个任务名、截止日期和忙碌时间。发送前查看预览，可取消勾选。追问时会带上当前标签页的最近三轮对话，点 **Clear chat** 清除。学习偏好可单独勾选。
+3. 打开 **Notes & flashcards**、**Practice quiz** 或 **Mistake review**，粘贴文字或选择带文字层的 PDF。核对预览再发送。保存的卡片可以在 **Saved decks** 中复习、标记或删除。
+4. **Syllabus** 提取考核项目、占比和日期，并显示引文。逐条核实后再保存。默认截止时间为晚上 11:59，请按原文调整。点 **Review last syllabus** 回到刚才的大纲。**Other timetable** 先展示可编辑的课表，确认后才替换。
+5. 七天计划建议单独使用时间段、预算和编号，任务标题留在本地。可复制提示词，也可以使用已授权的套餐。已有 Codex CLI 的用户仍可用自己的登录手动请求。AI 建议不会自动覆盖日历。
 
-选择 **Sign in with ChatGPT**。从能找到 codex 的终端重启网站，在 **AI planner** 里设置每天可学习的分钟数，再点 **Ask ChatGPT**。账号需有 Codex 权限，生成会消耗对应额度。网站不需要你的 ChatGPT 密码、Cookie 或 API Key。
+## 本地复习和成绩试算
 
-生成时发送当前时间、未来七天上课及计划任务的时间段、学习预算和最多 20 项任务的编号及截止时间。姓名、课程名、作业标题和原 PDF 不写入提示词。计划只在当前页面显示，不会自行写入课表。没有 CLI 也可点 **Copy prompt for ChatGPT**，把提示词粘贴到自己的 ChatGPT 对话里。
+- 在 **Exam plan** 填写课程和考试日期，选择提前 7、14 或 30 天。先预览再添加，跳过已过日期。相同阶段不会重复添加。
+- **Edit grades** 填写已评分部分的加权平均分、已评分占比、剩余部分预计分、目标和学分。成绩按学期保存在本地。GPA 按[多大本科示例分档](https://engineering.calendar.utoronto.ca/sites/default/files/PDFs/Engineering-2026-2027.pdf#page=139)加权估算。实际结果请核对院系规则、期末最低分及取整要求。
+
+## 可选的 Autopilot
+
+所有开关默认关闭。保持电脑唤醒并运行 Nortivation。
+
+- **Review Quercus updates with ChatGPT** 需要已授权的套餐、课程更新权限和匹配的课表。启用后会发送未来 14 天匹配课程的短摘录和日期，以及近期公告。首次检查会包含已有的匹配内容。每个校园日默认最多 3 次，可调为 1 到 8 次，每次最多 8 条。手动请求另计。请先确认学校允许分享这些资料。自动清理可能遗漏个人信息。核对原文后再决定是否添加任务或调整出勤。AI 不会替你交作业或取消上课。
+- **Use estimated effort** 根据专注历史和任务类型补充缺失的工时。**Adjust study blocks automatically** 只调整已生成的本周未来学习块，保留手动安排和已过去的学习块，计时过程中暂缓调整。
+- 早报在 07:00 至 13:00、晚报在 19:00 至午夜、周报在周日 17:00 至午夜各生成一次，按校园时区计算。默认只在通知中心查看，需要邮件时再勾选发送并连接邮箱。报告不消耗 AI 额度。
 
 ## 开源前
 
