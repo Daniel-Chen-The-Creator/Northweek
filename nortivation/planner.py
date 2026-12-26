@@ -28,11 +28,13 @@ def available():
     return bool(shutil.which("codex", path=cli_path()))
 
 
-def data(s):
+def data(s, now=None):
+    from .insights import active_tasks
+
     zone = ZoneInfo(s["zone"])
-    now = datetime.now(zone)
+    now = now or datetime.now(zone)
     tasks = sorted(
-        (t for t in s["tasks"].values() if not t["done"]),
+        (t for t in active_tasks(s, zone) if not t["done"]),
         key=lambda t: (
             (2, 0)
             if not t["due"]
@@ -66,7 +68,7 @@ def data(s):
     ]
 
 
-def study(s, minutes):
+def study(s, minutes, send=None):
     numbers, titles = data(s)
     if not titles:
         raise ValueError("No tasks")
@@ -79,7 +81,7 @@ Maximum 300 words. Daily study minutes limit: """
         + "\n"
         + json.dumps(numbers)
     )
-    return dict(plan=ask(prompt), titles=titles)
+    return dict(plan=(send or ask)(prompt), titles=titles)
 
 
 def ask(prompt):
