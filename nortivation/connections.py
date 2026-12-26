@@ -20,6 +20,7 @@ import httpx
 import jwt
 from icalendar import Calendar
 
+from . import chatgpt
 from .store import db, digest
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -540,14 +541,14 @@ def mail(rows, zone, apple=None):
     ).raise_for_status()
 
 
-# Identity-only sign-in uses no Gmail permission or ChatGPT plan tokens.
+# Identity and plan access are independent grants.
 ISSUER = "https://auth.openai.com"
 RESOURCE = "https://api.openai.com/v1"
 DYNAMIC = "dynamic_agent_client"
 KEYS = jwt.PyJWKClient(ISSUER + "/.well-known/jwks.json", timeout=8)
 
 
-def begin_login(provider, state, s):
+def begin_login(provider, state, s, plan=False):
     verifier = secrets.token_urlsafe(48)
     nonce = secrets.token_urlsafe(24)
     params = dict(
@@ -564,11 +565,13 @@ def begin_login(provider, state, s):
             client_id=reg.get("id", DYNAMIC),
             ext_agent_host_id=s.setdefault("installation", uuid.uuid4().urn),
             redirect_uri=ORIGIN + "/auth/callback",
-            scope="openid profile email",
+            scope="openid profile email" + (" " + chatgpt.GRANT if plan else ""),
             resource=RESOURCE,
         )
         if not reg:
             params["agent_name_hint"] = "Nortivation"
+        if plan and reg and not chatgpt.status(s)["active"]:
+            params["prompt"] = "consent"
     else:
         url = "https://accounts.google.com/o/oauth2/v2/auth"
         params.update(
@@ -581,6 +584,7 @@ def begin_login(provider, state, s):
         verifier=verifier,
         nonce=nonce,
         id=params["client_id"],
+        plan=plan,
         redirect=params["redirect_uri"],
     )
 
@@ -635,13 +639,17 @@ def finish_login(provider, attempt, code, issued):
                 raise ValueError("Unverified account")
     if not info.get("sub"):
         raise ValueError("Missing subject")
-    with db() as s:
+    with chatgpt.guard, db() as s:
         if provider == "chatgpt":
             reg = dict(id=cid, sub=info["sub"])
             if attempt["id"] != DYNAMIC and s.get("registration") != reg:
                 raise ValueError("Account changed")
             s["registration"] = reg
+        old = chatgpt.detach(s)
+        if provider == "chatgpt" and attempt.get("plan") and chatgpt.granted(token):
+            chatgpt.connect(s, token, reg)
         s["identity"] = dict(
             provider="ChatGPT" if provider == "chatgpt" else "Google",
             label=info.get("email") or info.get("name") or "Connected",
         )
+    chatgpt.retire(old)
